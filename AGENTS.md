@@ -2,6 +2,15 @@
 
 One agent can work through the plan. Start from this checkout. No sibling checkout, chat history or local status file is needed. Follow explicit user scope first. Do not start implementation for a planning or review request.
 
+## Review scope
+
+For review requests, skip task selection and implementation setup. Start with the requested diff, its acceptance criteria and relevant tests. For routine development, check your own diff once. Skip a separate hotspot review unless requested or a concrete risk warrants it.
+
+- For copy, styling or mechanical edits, verify the intended change and stop. For generated output, check the source change and regeneration result.
+- Expand only to answer a specific question about a plausible regression. Follow the affected caller, contract or state transition until the question is resolved. If order replay changes, check whether a restart can apply the same order twice.
+- Report actionable defects with location, trigger and impact. Skip unrelated cleanup, speculative concerns and style checks covered by automation. If clean, say so briefly and identify any material verification gap.
+- On follow-up, check the new diff and unresolved findings. Keep required CI and maintainer approvals in place.
+
 ## Pick one task
 
 1. Read [the roadmap](docs/mvp1/README.md), [CONTRIBUTING.md](CONTRIBUTING.md), [CODING_STANDARD.md](CODING_STANDARD.md) and [CI.md](CI.md). Check branch and local changes. Preserve unrelated edits.
