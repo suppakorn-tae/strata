@@ -41,10 +41,23 @@ For review requests, skip task selection and implementation setup. Start with th
 
 1. Read [the roadmap](docs/mvp1/README.md), [CONTRIBUTING.md](CONTRIBUTING.md), [CODING_STANDARD.md](docs/CODING_STANDARD.md) and [CI.md](docs/CI.md). Check branch and local changes. Preserve unrelated edits.
 2. Use the requested task ID if provided. Otherwise check `gh issue list --assignee @me` for an existing assignment and inspect its latest handoff and PR. Resume only work belonging to this agent. When sharing a login, check the claim comment and branch.
-3. For fresh work run `python3 tools/mvp1/next.py`. It uses GitHub CLI authentication to read both issue lists and prints one unassigned task in this repository. Check the linked issue again before claiming. If authorized, assign yourself and record your branch. For a task already identified, run `python3 tools/mvp1/next.py --show ID` and verify its prerequisites.
+3. For fresh work run `python3 tools/mvp1/next.py`. It uses GitHub CLI authentication to read both issue lists and prints one unassigned task in this repository. Check the linked issue again before claiming. When authorized, use the claim command below before starting or dispatching work. For a task already identified, run `python3 tools/mvp1/next.py --show ID` and verify its prerequisites.
 4. Without GitHub access, `--offline` only previews the initial plan. Do not infer current availability or claim a task from a preview. If no issues are published, the maintainer can initialize the Project from nephos-platform/tools/mvp1. Do not publish issues, push, merge or release without authorization.
 
 If the environment provides GitHub tools instead of gh, read the same issue list through those tools. Match the task ID in brackets. Check open assignments, the blocked label and completed prerequisites across both repositories. Use the local issue brief for context. Do not infer that missing issues are complete.
+
+## Claim and release
+
+The solo agent or team orchestrator runs these commands from either checkout. Substitute the task ID, worker, actual model, effort and branch. Use `unknown` for unavailable model or effort information. Serialize claims under a shared login. Workers must not claim again.
+
+```sh
+python3 tools/mvp1/activity.py claim ID --agent WORKER --model MODEL --effort EFFORT --branch mvp1/ID-topic
+python3 tools/mvp1/activity.py release ID --agent WORKER --branch mvp1/ID-topic
+```
+
+Claim only a ready issue. Check for the assignment, claim comment and `Claimed In Progress` result before dispatch. If the command fails, inspect the live assignment and comments before retrying. Use `python3 tools/mvp1/activity.py sync` to repair a stale Project. Local-only work cannot reserve the issue or move a card.
+
+Use a same-repository PR to main and link the issue in Development or with `Closes #NUMBER` when merge completes the task. For evidence or approval gates, use a plain issue reference until closure is authorized. Keep the claim while the PR is open. Release only when handing back unfinished work after the PR is closed. A reopened issue needs a fresh claim.
 
 ## Work and handoff
 

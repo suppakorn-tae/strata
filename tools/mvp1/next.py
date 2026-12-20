@@ -35,7 +35,7 @@ def choose(issues, count, offline=False, all_repos=False):
     ready=[]
     for k,c in tasks.items():
         issue=issues.get(k)
-        if issue and issue['state']=='open' and issue['assignees']:
+        if issue and issue['state']=='open' and (issue['assignees'] or issue.get('review')):
             busy.update(c['locks'])
         if not offline and not issue: continue
         if not set(c['deps'])<=done: continue
@@ -45,7 +45,7 @@ def choose(issues, count, offline=False, all_repos=False):
             if issue['state']=='closed':
                 done.add(k)
                 continue
-            if issue['assignees']: continue
+            if issue['assignees'] or issue.get('review'): continue
         ready.append(k)
     selection=[]
     for k in ready:
@@ -77,7 +77,11 @@ if __name__=='__main__':
         show(args.show)
     else:
         if args.count<1: parser.error('positive count required')
-        try: issues={} if args.offline else github()
+        try:
+            issues={} if args.offline else github()
+            if not args.offline:
+                from activity import activity
+                activity(issues)
         except (FileNotFoundError,subprocess.CalledProcessError):
             raise SystemExit('Cannot verify GitHub progress. Check gh auth and access to both repositories.')
         if args.offline: print('Preview only. GitHub assignments and completion are unknown.')
