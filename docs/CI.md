@@ -14,11 +14,15 @@ Run focused tests for the behavior you changed. Before committing, use `ci/check
 | SQL schema | SQLite suite and Nephos API validation where applicable |
 | Other changes, including CI, API and contracts | Full suite |
 
-Mixed edits combine checks. Quick mode defaults to one Cargo build job and one Rust test thread. Override with CARGO_BUILD_JOBS or RUST_TEST_THREADS. For a resource-limited full build, use `CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 ci/check`. Contract comparison options run only in full mode.
+Mixed edits combine checks. Quick mode defaults to one Cargo build job and one Rust test thread. Override with CARGO_BUILD_JOBS or RUST_TEST_THREADS. For a resource-limited full build, use `CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 ci/check`. Contract comparison options run only in the full suite or the contracts job.
 
 ## Implemented checks
 
-Each repository builds independently. The hosted `verify` job runs on every PR, merge group, main push and manual check. Only PRs limited to root or docs Markdown outside the generated MVP roadmap take the links-only path. The selector compares the committed base and HEAD, including deletions. Empty changes and unknown bases select full checks. A failed diff fails the job. Superseded PR runs cancel automatically.
+Each repository builds independently. The hosted CI workflow runs on every PR, merge group, main push and manual check. Only PRs limited to root or docs Markdown outside the generated MVP roadmap take the links-only path. The selector compares the committed base and HEAD, including deletions. Empty changes and unknown bases select full checks. A failed diff fails the job. Superseded PR runs cancel automatically.
+
+Require only `verify` in branch protection. The `select` job checks links on documentation PRs. Full runs launch `rust`, `contracts`, `quality`, `dependencies` and `workflows` in parallel. `verify` checks the results even after failures and accepts skips only for checks excluded by selection.
+
+Reproduce a job locally with `ci/check --only rust`, `ci/check --only contracts` or `ci/check --only quality`. Quality covers documentation, planning, CI tests, runtime prerequisites and database checks. Contract comparison options also work with `--only contracts`.
 
 | Scope | Blocking checks |
 | --- | --- |
@@ -27,7 +31,7 @@ Each repository builds independently. The hosted `verify` job runs on every PR, 
 | Nephos | Recreate OpenAPI once. Validate document structure, embedded JSON Schemas, roles, mutations, responses, references, screen IDs, SQL dependencies and RPC names. Check the pin digest, base and candidate compatibility. Re-render local planning artifacts in temporary storage and compare them with the checkout. |
 | Hosted full checks | Actionlint with ShellCheck for workflow steps, plus ShellCheck for standalone shell scripts. OSV-Scanner checks supported package sources on full runs, including existing dependencies. The policy step requires a report and rejects high, critical and unscored advisories. The SPDX allowlist in the workflow flags other licenses for review. For an unknown license in the root Cargo.lock, use the manifest license only for an exact unpublished workspace member with no external source collision. The same allowlist and advisory checks apply. Maintain Dependabot alerts for existing dependencies. |
 
-Run `ci/check` locally in the Python environment from the README. Hosted-only steps require access to OSV and deps.dev, Go and ShellCheck. For a local workflow check install Actionlint v1.7.9 and run `actionlint` in the repository root. The Markdown-only path requires only Python and Git. Keep a single required job while the contract workspaces remain small.
+Run `ci/check` locally in the Python environment from the README. Hosted-only steps require access to OSV and deps.dev, Go and ShellCheck. For a local workflow check install Actionlint v1.7.9 and run `actionlint` in the repository root. The Markdown-only path requires only Python and Git.
 
 Breaking v1 changes include removal, renumbering and changes to field types, oneof membership and RPC request, response or streaming shape. Introduce a new API version for incompatible changes. The descriptor checks cannot establish behavioral compatibility. Maintain the same compatibility fixtures when updating either copy of ci/wire.py.
 

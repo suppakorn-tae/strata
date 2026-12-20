@@ -4,20 +4,40 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 if [[ "${1:-}" == "--quick" ]]; then
     if [[ $# != 1 ]]; then
-        echo "Use --quick alone. Contract options require the full suite." >&2
+        echo "Use --quick alone. Pass contract options to ci/check or ci/check --only contracts." >&2
         exit 2
     fi
     export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-1}"
     export RUST_TEST_THREADS="${RUST_TEST_THREADS:-1}"
     exec python3 ci/quick.py
 fi
-python3 -B ci/quality.py
-python3 -B -m unittest discover -s ci
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-cargo test --workspace --all-features --locked
-python3 database/schema_check.py
-for arch in x86_64 aarch64; do
-    python3 runtime/cloud-hypervisor/verify.py "$arch" > /dev/null
-done
-python3 ci/contract.py "$@"
+
+suite=all
+if [[ "${1:-}" == "--only" ]]; then
+    suite=${2:-}
+    case "$suite" in
+        rust|quality|contracts) shift 2 ;;
+        *) echo "Expected --only rust, quality or contracts" >&2; exit 2 ;;
+    esac
+    if [[ "$suite" != contracts && $# != 0 ]]; then
+        echo "Contract options require the contracts or full suite" >&2
+        exit 2
+    fi
+fi
+
+if [[ "$suite" == all || "$suite" == quality ]]; then
+    python3 -B ci/quality.py
+    python3 -B -m unittest discover -s ci
+    python3 database/schema_check.py
+    for arch in x86_64 aarch64; do
+        python3 runtime/cloud-hypervisor/verify.py "$arch" > /dev/null
+    done
+fi
+if [[ "$suite" == all || "$suite" == rust ]]; then
+    cargo fmt --all -- --check
+    cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+    cargo test --workspace --all-features --locked
+fi
+if [[ "$suite" == all || "$suite" == contracts ]]; then
+    python3 ci/contract.py "$@"
+fi
