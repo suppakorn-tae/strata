@@ -29,7 +29,7 @@ def github():
             issues[k] = row
     return issues
 
-def choose(issues, count, offline=False):
+def choose(issues, count, offline=False, all_repos=False):
     done=set()
     busy=set()
     ready=[]
@@ -50,7 +50,7 @@ def choose(issues, count, offline=False):
     selection=[]
     for k in ready:
         c=tasks[k]
-        if c['repo']!=repo or busy.intersection(c['locks']): continue
+        if (not all_repos and c['repo']!=repo) or busy.intersection(c['locks']): continue
         selection.append(k)
         busy.update(c['locks'])
         if len(selection)==count: break
@@ -67,7 +67,11 @@ if __name__=='__main__':
     parser.add_argument('--offline',action='store_true',help='Preview initial tasks only')
     parser.add_argument('--show',choices=None,metavar='ID')
     parser.add_argument('--count',type=int,default=1)
+    parser.add_argument('--summary',action='store_true',help='Print IDs and issue links without full briefs')
+    parser.add_argument('--all-repos',action='store_true',help='Summarize ready tasks across both repositories')
     args=parser.parse_args()
+    if args.show and (args.summary or args.all_repos):
+        parser.error('Use --show in the owning checkout without queue options')
     if args.show:
         if args.show not in tasks: parser.error('unknown task ID')
         show(args.show)
@@ -77,8 +81,12 @@ if __name__=='__main__':
         except (FileNotFoundError,subprocess.CalledProcessError):
             raise SystemExit('Cannot verify GitHub progress. Check gh auth and access to both repositories.')
         if args.offline: print('Preview only. GitHub assignments and completion are unknown.')
-        chosen=choose(issues,args.count,args.offline)
+        chosen=choose(issues,args.count,args.offline,args.all_repos)
         if not chosen: print('No unassigned ready issue here. Check existing claims, dependencies and publication status.')
         for k in chosen:
-            print(k,issues.get(k,{}).get('html_url',''))
-            show(k)
+            issue=issues.get(k,{})
+            if args.summary or args.all_repos:
+                print(tasks[k]['repo'], k, issue.get('title','').removeprefix(f'[{k}] '), issue.get('html_url',''))
+            else:
+                print(k,issue.get('html_url',''))
+                show(k)

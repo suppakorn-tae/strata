@@ -2,6 +2,20 @@
 
 One agent can work through the plan. Start from this checkout. No sibling checkout, chat history or local status file is needed. Follow explicit user scope first. Do not start implementation for a planning or review request.
 
+## Startup modes
+
+- **“Let's start single agent”** — work solo. Resume a matching assignment or pick one ready task in this checkout. Do not delegate. If blocked, check the queue for another available task.
+- **“Let's start an agent team named NUBILLA FORGE”** — act as the orchestrator. Use the user's team name, allowed models and per-model parallel limits. Follow the team protocol below. A team may have just one available worker.
+- For a planning, review or status question, answer the question without starting workers. An explicit user task takes precedence over automatic task selection.
+
+### Team protocol
+
+1. Check which requested models the host can actually launch. Treat each limit as a ceiling on concurrent subagents of that model across the team. Count existing workers. The orchestrator uses a host slot and does not count against subagent limits. Respect lower host limits, available memory and build capacity. Never substitute an unlisted model. If delegation is unavailable, report that and offer solo execution.
+2. Check existing team claims and PRs first. Keep a short roster with team, worker, model, task ID, branch, owned files and status. On restart, reconcile it with the host and GitHub before dispatching new work. A shared GitHub username alone does not identify a worker.
+3. Run `python3 tools/mvp1/next.py --summary --count N` with N equal to free worker slots. Add `--all-repos` only for work spanning both repositories. Use the matching checkout for each task. The picker suggests work and never reserves it. Check for overlapping files, shared registries, lockfiles and lab use before dispatch. Leave spare slots idle if tasks conflict.
+4. The orchestrator coordinates claims and shared files. Recheck the issue after claiming. If GitHub writes are unavailable, coordinate locally and disclose that other sessions cannot see reservations. Give each worker one isolated worktree and a brief with its ID, allowed paths, dependency status, pass condition and test command. Workers follow their brief without picking another task, spawning workers or publishing independently.
+5. On completion collect the branch, revision, tests, outstanding risks and blockers. Check the integrated diff and rerun affected tests. Release the worker slot, refresh dependencies and dispatch only newly eligible work. A worker finishing does not close the issue. Follow the normal merge and evidence rules.
+
 ## Review scope
 
 For review requests, skip task selection and implementation setup. Start with the requested diff, its acceptance criteria and relevant tests. For routine development, check your own diff once. Skip a separate hotspot review unless requested or a concrete risk warrants it.
