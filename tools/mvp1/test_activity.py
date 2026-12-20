@@ -17,6 +17,21 @@ def field(name, names):
 
 
 class ActivityTest(unittest.TestCase):
+    def test_user_project_lookup(self):
+        project = dict(id='P', title=a.TITLE, closed=False, viewerCanUpdate=True)
+        fields = [field('Status', a.STATUS), field('Availability', ['Ready','Blocked','Done','Claimed'])]
+        pages = [dict(data=dict(user=dict(projectsV2=dict(nodes=[row]))))
+                 for row in (dict(project, closed=True), project)]
+        with patch.object(a, 'gh', return_value=pages) as cli, patch.object(
+                a, 'graphql', return_value=dict(node=dict(fields=dict(nodes=fields)))) as query:
+            self.assertEqual(a.board()[0]['id'], 'P')
+            self.assertEqual(cli.call_args.args[:4], ('api','graphql','--paginate','--slurp'))
+            self.assertIn('user(login:$login)', cli.call_args.args[5])
+            project['viewerCanUpdate'] = False
+            with self.assertRaisesRegex(SystemExit, 'cannot update'):
+                a.board()
+            query.assert_called_once()
+
     def test_lifecycle(self):
         row = issue()
         rows = {'N01-01': row, 'N01-02': issue('N01-02')}
