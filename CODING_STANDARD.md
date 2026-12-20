@@ -2,7 +2,7 @@
 
 # Nephos × Strata coding standard
 
-This standard applies to the separate `nephos` and `strata` repositories. Each has its own CI and release cycle. See the [CI plan](CI.md) for release coordination.
+This standard applies to the separate `nephos-platform` and `strata` repositories. Each has its own CI and release cycle. See the [CI plan](CI.md) for release coordination.
 
 ## Organize around features and ownership
 
@@ -13,7 +13,7 @@ This standard applies to the separate `nephos` and `strata` repositories. Each h
 
 | Repository | Owns |
 | --- | --- |
-| `nephos` | Cloud policy, accounts, projects, quotas, placement, desired state, public OpenAPI contract, dashboard, and Nephos CLI |
+| `nephos-platform` | Cloud policy, accounts, projects, quotas, placement, desired state, public OpenAPI contract, dashboard, and Nephos CLI |
 | `strata` | `stratad`, `stratactl`, cluster membership, local reconciliation, infrastructure execution, and the versioned `strata.v1` Protobuf contract |
 
 Nephos reaches node operations through Strata's contract. Strata runs independently of the Nephos process and database. Put policy and validation in the owning backend so that every entry point follows the same rules.
