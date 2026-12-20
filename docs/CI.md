@@ -18,9 +18,20 @@ Mixed edits combine checks. Quick mode defaults to one Cargo build job and one R
 
 ## Implemented checks
 
-Each repository builds independently. The hosted CI workflow runs on every PR, merge group, main push and manual check. Only PRs limited to root or docs Markdown outside the generated MVP roadmap take the links-only path. The selector compares the committed base and HEAD, including deletions. Empty changes and unknown bases select full checks. A failed diff fails the job. Superseded PR runs cancel automatically.
+For PRs, merge groups and pushes to main, `select` compares the event base with the checked-out commit. Deletions count and mixed changes combine jobs. Manual runs, empty diffs, absent base IDs, CI infrastructure changes and unrecognized paths select all applicable jobs. A failed diff fails selection. Superseded PR runs cancel automatically.
 
-Require only `verify` in branch protection. The `select` job checks links on documentation PRs. Full runs launch `rust`, `contracts`, `quality`, `dependencies` and `workflows` in parallel. `verify` checks the results even after failures and accepts skips only for checks excluded by selection.
+| Changed files | Parallel jobs |
+| --- | --- |
+| Root or docs Markdown outside the roadmap | Link check only |
+| MVP roadmap or planning tools | quality |
+| Rust source under crates | rust |
+| Cargo manifests, lockfile or Rust toolchain | rust, quality, dependencies |
+| Strata descriptor or contract sources | rust, quality, contracts |
+| SQL schemas | rust, quality |
+| Cloud Hypervisor pins | quality |
+| Other workflow files | workflows, dependencies |
+
+Links run in `quality` or directly in `select`. Require only `verify` in branch protection. It checks every selected result and rejects unexpected skips, failures and cancellations.
 
 Reproduce a job locally with `ci/check --only rust`, `ci/check --only contracts` or `ci/check --only quality`. Quality covers documentation, planning, CI tests, runtime prerequisites and database checks. Contract comparison options also work with `--only contracts`.
 
