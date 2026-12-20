@@ -1,10 +1,30 @@
 """Check the public Strata v1 surface used by the consumer and producer."""
 
+from graphlib import TopologicalSorter
 import hashlib
+
+from google.protobuf.descriptor_pool import DescriptorPool
+
+
+def resolve(files):
+    """Load a self-contained descriptor in import order, without ambient descriptors."""
+    by_name = {f.name: f for f in files.file}
+    if len(by_name) != len(files.file):
+        raise ValueError("Duplicate descriptor filename")
+    pool = DescriptorPool()
+    for name in TopologicalSorter({k: f.dependency for k, f in by_name.items()}).static_order():
+        if name not in by_name:
+            raise ValueError(f"Missing descriptor import: {name}")
+        try:
+            pool.AddSerializedFile(by_name[name].SerializeToString())
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Invalid descriptor {name}: {exc}") from exc
+    return pool
 
 
 def surface(files):
     """Track field identity, oneof membership, reservations, enums and RPC shape."""
+    resolve(files)
     entries = {}
 
     def walk(scope, parent):

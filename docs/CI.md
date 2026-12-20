@@ -18,13 +18,16 @@ Mixed edits combine checks. Quick mode defaults to one Cargo build job and one R
 
 ## Implemented checks
 
-Each repository builds independently on a hosted Ubuntu runner. Run `ci/check --quick` locally while editing. The `verify` job covers pull requests, merge groups, main pushes and manual checks. Superseded PR runs cancel automatically. No path filters can skip the required job. Keep checks together while the workspace is small. Split CPU-heavy builds and browser tests into parallel jobs behind a single fail-closed verify job when those targets exist.
+Each repository builds independently. The hosted `verify` job runs on every PR, merge group, main push and manual check. Only PRs limited to root or docs Markdown outside the generated MVP roadmap take the links-only path. The selector compares the committed base and HEAD, including deletions. Empty changes and unknown bases select full checks. A failed diff fails the job. Superseded PR runs cancel automatically.
 
 | Scope | Blocking checks |
 | --- | --- |
-| Both | Rust format, Clippy with warnings denied, locked workspace tests, in-memory SQLite constraint, referential and integrity checks |
-| Strata | Recompile sources, compare the committed descriptor, test compatibility rules and compare v1 with the base revision and latest reachable stable release |
-| Nephos | Recreate OpenAPI in temporary storage, validate references, roles, mutations, responses, screen IDs, SQL dependencies and RPC names against the pinned descriptor, check the pin digest and compatibility with the base revision |
+| Both full suites | Documentation links, offline task picker, planning and CI test discovery, Rust format and Clippy, locked tests against the embedded contracts, SQLite constraints and populated backup/restore, Protobuf import resolution and compatibility |
+| Strata | Recompile the descriptor once and compare with the committed artifact, base revision and newest reachable stable vX.Y.Z tag when available. Release candidates and build metadata do not set the stable baseline. Check the Cloud Hypervisor pin inventory for both architectures. |
+| Nephos | Recreate OpenAPI once. Validate document structure, embedded JSON Schemas, roles, mutations, responses, references, screen IDs, SQL dependencies and RPC names. Check the pin digest, base and candidate compatibility. Re-render local planning artifacts in temporary storage and compare them with the checkout. |
+| Hosted full checks | Actionlint with ShellCheck for workflow steps, plus ShellCheck for standalone shell scripts. GitHub dependency review on full PRs checks newly introduced dependencies across runtime, development and unknown scopes. High and critical advisories block. The SPDX allowlist in the workflow flags other licenses for review. Maintain Dependabot alerts for existing dependencies. |
+
+Run `ci/check` locally in the Python environment from the README. Hosted-only steps require GitHub's dependency graph, Go and ShellCheck. For a local workflow check install Actionlint v1.7.9 and run `actionlint` in the repository root. The Markdown-only path requires only Python and Git. Keep a single required job while the contract workspaces remain small.
 
 Breaking v1 changes include removal, renumbering and changes to field types, oneof membership and RPC request, response or streaming shape. Introduce a new API version for incompatible changes. The descriptor checks cannot establish behavioral compatibility. Maintain the same compatibility fixtures when updating either copy of ci/wire.py.
 
@@ -40,7 +43,13 @@ Run Strata's Contract release workflow from main with a new stable vX.Y.Z tag. V
 
 Nephos fetches the artifact, checks the digest and compares it with the current pin. A candidate check changes no files on main. Include the green candidate run in the pin PR and use ci/update-pin. Verify the tag, digest and descriptor in review. The first real pin replaces bootstrap. Keep normal PR builds offline from the other repository. Do not ship a Nephos binary with the bootstrap pin.
 
-## Gates to add with the corresponding runtime code
+## Runtime activation
+
+The contract crates exercise their embedded artifacts. When a service crate joins the workspace, add a Cargo integration test target outside the contract crates. The full suite runs these tests. Adding SQL under `database/migrations/` requires discoverable upgrade tests in `ci/test_migrations.py`. Use the last shipped schema, real migration code and populated fixtures to prove data preservation. Current backup tests exercise the bootstrap schemas only.
+
+Nephos starts the dashboard job steps when a tracked web file appears beyond the version pin, package manifest and README. Commit the lockfile and provide `lint`, `typecheck`, `test`, `build` and `test:e2e` scripts. CI installs with frozen pnpm, requires the static export and runs the browser suite. The e2e script must provision its browser and start an isolated test server.
+
+## Evidence to add with the corresponding runtime code
 
 | Trigger | Required evidence |
 | --- | --- |

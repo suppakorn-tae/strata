@@ -11,10 +11,13 @@ if [[ "${1:-}" == "--quick" ]]; then
     export RUST_TEST_THREADS="${RUST_TEST_THREADS:-1}"
     exec python3 ci/quick.py
 fi
-python3 -B ci/test_quick.py
+python3 -B ci/quality.py
+python3 -B -m unittest discover -s ci
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo test --workspace --all-features --locked
 python3 database/schema_check.py
+for arch in x86_64 aarch64; do
+    python3 runtime/cloud-hypervisor/verify.py "$arch" > /dev/null
+done
 python3 ci/contract.py "$@"
-python3 ci/test_contract.py

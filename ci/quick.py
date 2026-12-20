@@ -1,4 +1,4 @@
-"""Select inexpensive local checks. The required CI suite always runs in full."""
+"""Select inexpensive local checks. Hosted PR selection uses the committed base instead."""
 import os
 from pathlib import Path
 import re
@@ -32,7 +32,8 @@ def select(paths):
 
 
 def links():
-    files = [*Path(".").glob("*.md"), *Path("docs").rglob("*.md")]
+    files = [*Path(".").glob("*.md"), *Path("docs").rglob("*.md"),
+             *Path("brand").rglob("*.md"), *Path("tools").rglob("*.md"), *Path("runtime").rglob("*.md")]
     for page in files:
         for url in re.findall(r"\]\(([^)]+)\)", page.read_text()):
             target = url.split("#")[0]
@@ -46,24 +47,25 @@ def run(*args):
     subprocess.run(args, check=True)
 
 
+def planning():
+    run(sys.executable, "-B", "tools/mvp1/next.py", "--offline", "--summary")
+    run(sys.executable, "-B", "-m", "unittest", "discover", "-s", "tools/mvp1")
+
+
 def main():
     checks = select(changes())
     if not checks:
         print("No changes relative to HEAD. No checks run. Use ci/check for full verification.")
         return
     run("git", "diff", "--check", "HEAD", "--")
-    if "docs" in checks or "full" in checks:
-        links()
-        print("Documentation links passed.")
-    if "plan" in checks or "full" in checks:
-        subprocess.run([sys.executable, "-B", "tools/mvp1/next.py", "--offline"],
-                       stdout=subprocess.DEVNULL, check=True)
-        print("Offline task picker passed.")
-        if Path("tools/mvp1/test_board.py").exists():
-            run(sys.executable, "-B", "-m", "unittest", "discover", "-s", "tools/mvp1")
     if "full" in checks:
         run("ci/check")
         return
+    if "docs" in checks:
+        links()
+        print("Documentation links passed.")
+    if "plan" in checks:
+        planning()
     if "schema" in checks:
         run(sys.executable, "database/schema_check.py")
         if Path("api/nephos-api.yaml").exists():
