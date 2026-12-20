@@ -15,6 +15,8 @@
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
+[MVP 1 roadmap](docs/mvp1/README.md) · [Agent quick start](AGENTS.md)
+
 ## Development status
 
 This bootstrap includes the Rust contract crate, Protobuf sources, compiled descriptor, SQLite stores and CI. The daemon and CLI are still to be implemented.
