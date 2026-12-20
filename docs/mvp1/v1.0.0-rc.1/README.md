@@ -7,3 +7,4 @@ Run every previous demonstration on a clean install and an upgrade. Repeat under
 Area | Package | Tasks
 ---|---|---:
 Runtime | [S18 · Exercise rolling upgrades](S18.md) | 4
+Docs | [SD07 · Rehearse the rolling upgrade and rollback guide](SD07.md) | 1

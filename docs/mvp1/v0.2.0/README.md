@@ -8,3 +8,4 @@ Area | Package | Tasks
 ---|---|---:
 Runtime | [S07 · Activate Nephos safely](S07.md) | 4
 Runtime | [S08 · Journal node orders and tasks](S08.md) | 9
+Docs | [SD02 · Write the standalone-to-managed operator runbook](SD02.md) | 1
