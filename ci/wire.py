@@ -1,5 +1,7 @@
 """Check the public Strata v1 surface used by the consumer and producer."""
 
+import hashlib
+
 
 def surface(files):
     """Track field identity, oneof membership, reservations, enums and RPC shape."""
@@ -9,6 +11,8 @@ def surface(files):
         for enum in parent.enum_type:
             name = f"{scope}.{enum.name}"
             entries[name] = "enum"
+            for reserved in enum.reserved_name:
+                entries[f"{name} reserved {reserved}"] = True
             for item in enum.value:
                 entries[f"{name}.{item.name}"] = item.number
         messages = parent.nested_type if hasattr(parent, "nested_type") else parent.message_type
@@ -44,8 +48,39 @@ def surface(files):
     return entries
 
 
+# Only the original unpublished bootstrap used Nephos product names.
+# Normalize that baseline before comparing every field, including nested map types.
+BOOTSTRAP = "3e8113f4ea9f78c0509b888decf313ea3f7a8d028a8514a93c2a52004a06b814"
+
+
+def renamed_bootstrap(files):
+    baseline = type(files)()
+    baseline.CopyFrom(files)
+    common = next(f for f in baseline.file if f.name == "strata/v1/common.proto")
+    kinds = next(e for e in common.enum_type if e.name == "WorkloadKind")
+    messages = {m.name: m for m in common.message_type}
+    workload = messages["WorkloadSpec"]
+    for old, new in (("orb", "vm"), ("spark", "microvm"), ("cube", "container")):
+        value = next(v for v in kinds.value if v.name == "WORKLOAD_KIND_" + old.upper())
+        kinds.reserved_name.append(value.name)
+        value.name = "WORKLOAD_KIND_" + new.upper()
+        workload.reserved_name.append(old)
+        field = next(f for f in workload.field if f.name == old)
+        field.name = field.json_name = new
+        runtime = messages[old.title() + "Runtime"]
+        original = field.type_name
+        runtime.name = new.title() + "Runtime"
+        field.type_name = ".strata.v1." + runtime.name
+        for member in runtime.field:
+            if member.type_name.startswith(original + "."):
+                member.type_name = field.type_name + member.type_name[len(original):]
+    return baseline
+
+
 def compatible(old, new):
     current = surface(new)
+    if old != new and hashlib.sha256(old.SerializeToString(deterministic=True)).hexdigest() == BOOTSTRAP:
+        old = renamed_bootstrap(old)
     changed = [key for key, value in surface(old).items() if current.get(key) != value]
     if changed:
         raise ValueError(f"Incompatible Strata v1 changes: {changed}")

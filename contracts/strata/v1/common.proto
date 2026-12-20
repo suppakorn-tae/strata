@@ -41,10 +41,11 @@ message ResourceRef {
 }
 
 enum WorkloadKind {
+  reserved "WORKLOAD_KIND_ORB", "WORKLOAD_KIND_SPARK", "WORKLOAD_KIND_CUBE";
   WORKLOAD_KIND_UNSPECIFIED = 0;
-  WORKLOAD_KIND_ORB = 1;    // VM, Cloud Hypervisor (D-08, D-24)
-  WORKLOAD_KIND_SPARK = 2;  // microVM, Cloud Hypervisor, MVP 2 (D-53, D-112)
-  WORKLOAD_KIND_CUBE = 3;   // container, Podman, MVP 2 (D-09)
+  WORKLOAD_KIND_VM = 1;    // VM, Cloud Hypervisor (D-08, D-24)
+  WORKLOAD_KIND_MICROVM = 2;  // microVM, Cloud Hypervisor, MVP 2 (D-53, D-112)
+  WORKLOAD_KIND_CONTAINER = 3;   // container, Podman, MVP 2 (D-09)
 }
 
 enum Power {
@@ -83,7 +84,7 @@ message Disk {
   bool root = 6;
   string device_name = 7;   // vda, vdb, ...
   bool read_only = 8;
-  string mount_path = 9;    // Cubes only (MVP 2)
+  string mount_path = 9;    // containers only (MVP 2)
 }
 
 message Nic {
@@ -97,7 +98,7 @@ message Nic {
   string public_ipv4 = 8;  // pseudo public IP, NATed 1:1 on this node (H-20)
 }
 
-// cloud-init seed for Orbs (D-13). Secrets arrive only as hashes (D-32, D-107).
+// cloud-init seed for VMs (D-13). Secrets arrive only as hashes (D-32, D-107).
 message CloudInit {
   string hostname = 1;
   string default_user = 2;
@@ -122,6 +123,7 @@ message PortMapping {
 
 // The whole desired state of one workload on its home node (spec_workload).
 message WorkloadSpec {
+  reserved "orb", "spark", "cube";
   string workload_id = 1;   // also the cgroup name (D-14)
   string project_id = 2;    // empty in standalone, for labels only; Strata has no projects (H-9)
   string name = 3;
@@ -133,24 +135,24 @@ message WorkloadSpec {
   Nic nic = 9;
   string device_pci_address = 10;  // VFIO passthrough (H-47)
   oneof runtime {
-    OrbRuntime orb = 20;
-    SparkRuntime spark = 21;
-    CubeRuntime cube = 22;
+    VmRuntime vm = 20;
+    MicrovmRuntime microvm = 21;
+    ContainerRuntime container = 22;
   }
 }
 
-message OrbRuntime {
+message VmRuntime {
   CloudInit cloud_init = 1;
   string cpu_model = 2;  // "host" by default (D-42)
 }
 
-message SparkRuntime {
-  string kernel_image_id = 1;  // Spark-ready image (MVP 2)
+message MicrovmRuntime {
+  string kernel_image_id = 1;  // microVM-ready image (MVP 2)
   repeated string ssh_authorized_keys = 2;
   string command = 3;
 }
 
-message CubeRuntime {
+message ContainerRuntime {
   string oci_image = 1;
   repeated string command = 2;
   repeated PortMapping ports = 3;

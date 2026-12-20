@@ -88,7 +88,7 @@ message VolumeChange {
     OP_UNSPECIFIED = 0;
     OP_CREATE = 1;   // blank or from a snapshot
     OP_GROW = 2;     // only grows (H-46)
-    OP_ATTACH = 3;   // hot attach to a running Orb on this node
+    OP_ATTACH = 3;   // hot attach to a running VM on this node
     OP_DETACH = 4;
     OP_DELETE = 5;
   }
@@ -195,7 +195,7 @@ message BackupRestore {
   string backup_id = 1;
   repeated BackupFile files = 2;
   oneof target {
-    WorkloadSpec new_workload = 3;      // restore as a new Orb (S10)
+    WorkloadSpec new_workload = 3;      // restore as a new VM (S10)
     string replace_workload_id = 4;     // replace its disks; it stops first
   }
 }
