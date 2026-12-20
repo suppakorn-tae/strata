@@ -183,7 +183,7 @@ def apply_updates(project_id, edits):
 
 
 def items(project_id):
-    # Avoid downloading 1,349 issue bodies a second time via gh project item-list.
+    # Avoid downloading all issue bodies a second time via gh project item-list.
     query = """query($id: ID!, $endCursor: String) {
       node(id:$id) { ... on ProjectV2 { items(first:100, after:$endCursor) {
         pageInfo { hasNextPage endCursor }

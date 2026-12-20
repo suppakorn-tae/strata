@@ -12,3 +12,5 @@ Runtime | [S03 · Bootstrap and enroll peers](S03.md) | 6
 Runtime | [S04 · Fence leadership and cluster changes](S04.md) | 8
 Runtime | [S05 · Ship standalone administration](S05.md) | 7
 Runtime | [S06 · Release the first tested descriptor](S06.md) | 4
+Docs | [SD01 · Write the standalone cluster quickstart and troubleshooting guide](SD01.md) | 1
+QA | [ST01 · Check Raft and snapshot invariants with generated sequences](ST01.md) | 1

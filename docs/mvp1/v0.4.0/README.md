@@ -10,3 +10,4 @@ Runtime | [S12 · Manage logical volumes](S12.md) | 5
 Runtime | [S13 · Run Cloud Hypervisor guests](S13.md) | 8
 Runtime | [S14 · Stream the guest console](S14.md) | 4
 Runtime | [S15 · Relocate a stopped guest](S15.md) | 4
+Docs | [SD04 · Document standalone VM lifecycle and console operation](SD04.md) | 1
