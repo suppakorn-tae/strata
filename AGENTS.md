@@ -16,6 +16,18 @@ One agent can work through the plan. Start from this checkout. No sibling checko
 4. The orchestrator coordinates claims and shared files. Recheck the issue after claiming. If GitHub writes are unavailable, coordinate locally and disclose that other sessions cannot see reservations. Give each worker one isolated worktree and a brief with its ID, allowed paths, dependency status, pass condition and test command. Workers follow their brief without picking another task, spawning workers or publishing independently.
 5. On completion collect the branch, revision, tests, outstanding risks and blockers. Check the integrated diff and rerun affected tests. Release the worker slot, refresh dependencies and dispatch only newly eligible work. A worker finishing does not close the issue. Follow the normal merge and evidence rules.
 
+### Team cycle reports
+
+Post a short report in chat at startup, after each cycle, and when pausing or stopping. Use the machine’s local time in the heading. Include active tasks and tasks that changed this cycle. Skip unchanged polls.
+
+**<team> · Cycle <number> · <HH:MM>**
+
+| Model (effort) | Task | Status |
+| --- | --- | --- |
+| <model> (<reasoning effort>) | <task ID> · <short title> | <status> |
+
+Use the actual model and effort when known. Keep blocker reasons in the status cell. If no tasks are available, use one row with dashes for model and task and the reason under Status. Keep the detailed roster for coordination. Omit extra summaries and utilization tables.
+
 ## Review scope
 
 For review requests, skip task selection and implementation setup. Start with the requested diff, its acceptance criteria and relevant tests. For routine development, check your own diff once. Skip a separate hotspot review unless requested or a concrete risk warrants it.
