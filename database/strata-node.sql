@@ -70,7 +70,7 @@ CREATE INDEX order_log_resource_ix ON order_log (resource_type, resource_id, seq
 -- whoever sent it (H-40). A delete is final, also after a reconnect (H-11).
 CREATE TABLE spec_workload (
     workload_id    TEXT    NOT NULL PRIMARY KEY CHECK (length(workload_id) = 36),
-    kind           TEXT    NOT NULL CHECK (kind IN ('orb', 'spark', 'cube')),
+    kind           TEXT    NOT NULL CHECK (kind IN ('vm', 'microvm', 'container')),
     spec           TEXT    NOT NULL CHECK (json_valid(spec)),  -- vCPU, RAM, boot headroom, disks, NIC, device, cloud-init seed
     desired_power  TEXT    NOT NULL CHECK (desired_power IN ('running', 'stopped')),
     generation     INTEGER NOT NULL CHECK (generation >= 0),

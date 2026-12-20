@@ -1,4 +1,4 @@
-# v0.4.0 · First Orb
+# v0.4.0 · First VM
 
 [Roadmap](../README.md)
 

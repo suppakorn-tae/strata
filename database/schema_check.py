@@ -106,10 +106,14 @@ db.execute("ROLLBACK TO managed_test")
 db.execute("RELEASE managed_test")
 good("INSERT INTO order_log (received_at, source, resource_type, resource_id, action, generation, payload_sha256) VALUES (?,?,?,?,?,?,?)",
      T, "stratactl", "workload", U(70), "apply", 1, "b" * 64)
-good("INSERT INTO spec_workload VALUES (?,?,?,?,?,?,?,?,?)", U(70), "orb", '{"vcpu":2}', "running", 1, 1, "stratactl", None, T)
-refused("spec that is not JSON", "INSERT INTO spec_workload VALUES (?,?,?,?,?,?,?,?,?)", U(71), "orb", "vcpu=2", "running", 1, 1, "stratactl", None, T)
+good("INSERT INTO spec_workload VALUES (?,?,?,?,?,?,?,?,?)", U(70), "vm", '{"vcpu":2}', "running", 1, 1, "stratactl", None, T)
+for kind in ("microvm", "container", "vm"):
+    good("UPDATE spec_workload SET kind = ? WHERE workload_id = ?", kind, U(70))
+for kind in ("orb", "spark", "cube", "unknown"):
+    refused("invalid Strata workload kind", "UPDATE spec_workload SET kind = ? WHERE workload_id = ?", kind, U(70))
+refused("spec that is not JSON", "INSERT INTO spec_workload VALUES (?,?,?,?,?,?,?,?,?)", U(71), "vm", "vcpu=2", "running", 1, 1, "stratactl", None, T)
 assert db.execute("SELECT action FROM v_reconcile_todo WHERE workload_id = ?", (U(70),)).fetchone()[0] == "create"
-good("INSERT INTO runtime_unit VALUES (?,?,?,?,?,?,?)", U(70), f"strata-orb-{U(70)}.service", f"/strata.slice/{U(70)}", "/run/strata/a.sock", "/run/strata/a.serial", 4242, T)
+good("INSERT INTO runtime_unit VALUES (?,?,?,?,?,?,?)", U(70), f"strata-vm-{U(70)}.service", f"/strata.slice/{U(70)}", "/run/strata/a.sock", "/run/strata/a.serial", 4242, T)
 refused("workload outside strata.slice (D-63)", "INSERT INTO runtime_unit VALUES (?,?,?,?,?,?,?)", U(70), "x.service", "/system.slice/x", None, None, None, None)
 good("INSERT INTO workload_observed VALUES (?,?,?,?,?,?)", U(70), "running", 1, None, T, None)
 assert db.execute("SELECT count(*) FROM v_reconcile_todo").fetchone()[0] == 0

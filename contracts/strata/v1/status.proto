@@ -59,7 +59,7 @@ message WorkloadObserved {
   uint64 observed_generation = 3;  // workload_status.observed_generation
   string message = 4;              // e.g. "cloud-init done", "OOM-killed, restarting"
   uint32 restarts = 5;             // crashed and restarted by Strata (H-9)
-  uint64 booted_in_ms = 6;         // Sparks (M2.3)
+  uint64 booted_in_ms = 6;         // microVMs (M2.3)
   string resize_mode = 7;          // live, restart
 }
 

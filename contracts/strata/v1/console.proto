@@ -1,5 +1,5 @@
-// ConsoleService: the serial console (H-38) and, in MVP 2, Cube logs and
-// Spark output. Nephos calls the leader, which proxies to the workload's
+// ConsoleService: the serial console (H-38) and, in MVP 2, container logs and
+// microVM output. Nephos calls the leader, which proxies to the workload's
 // node; stratactl calls its own node over the Unix socket.
 syntax = "proto3";
 
@@ -16,7 +16,7 @@ service ConsoleService {
   // time (a second writer gets read-only and a notice).
   rpc Attach(stream ConsoleClientFrame) returns (stream ConsoleServerFrame);
 
-  // Container logs (Podman) or a Spark's command output; follow streams new
+  // Container logs (Podman) or a microVM's command output; follow streams new
   // lines until the client cancels.
   rpc Logs(LogsRequest) returns (stream LogLine);
 }
@@ -77,6 +77,6 @@ message LogLine {
   google.protobuf.Timestamp ts = 1;
   string stream = 2;  // stdout, stderr
   string text = 3;
-  bool exited = 4;    // Spark command finished
+  bool exited = 4;    // microVM command finished
   int32 exit_code = 5;
 }
