@@ -16,3 +16,7 @@ ci/check
 Edit Protobuf under `contracts/strata/v1/`. Regenerate with `python3 ci/contract.py --update`. Review the descriptor and run `ci/check --base /path/to/released/strata.pb` before proposing changes. The descriptor includes imported types.
 
 See [CI and releases](CI.md) and [coding standards](CODING_STANDARD.md).
+
+## License
+
+[GNU Affero General Public License version 3 only](LICENSE) (`AGPL-3.0-only`).
