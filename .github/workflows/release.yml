@@ -1,0 +1,82 @@
+# Publish the exact tested contract from main and notify Nephos.
+name: Contract release
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: New stable tag such as v0.1.0
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency: strata-release
+env:
+  TAG: ${{ inputs.tag }}
+jobs:
+  validate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          latest=$(git tag --merged HEAD --list 'v[0-9]*' --sort=-v:refname | head -1)
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends protobuf-compiler
+          python3 -m venv .venv
+          source .venv/bin/activate
+          pip install --only-binary=:all: -r ci/requirements.txt
+          if [[ -n "$latest" ]]; then
+            [[ "$TAG" != "$latest" && "$(printf '%s\n' "$TAG" "$latest" | sort -V | tail -1)" == "$TAG" ]]
+            git show "$latest:contracts/strata.pb" > "$RUNNER_TEMP/released.pb"
+            ci/check --base "$RUNNER_TEMP/released.pb"
+          else
+            ci/check
+          fi
+  publish:
+    needs: validate
+    environment: release
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      digest: ${{ steps.package.outputs.digest }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - id: package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git archive --format=tar.gz -o strata-v1.tar.gz HEAD:contracts strata/v1
+          cp contracts/strata.pb .
+          sha256sum strata.pb strata-v1.tar.gz > SHA256SUMS
+          echo "digest=$(cut -d' ' -f1 SHA256SUMS | head -1)" >> "$GITHUB_OUTPUT"
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA"
+          gh release create "$TAG" --verify-tag --generate-notes strata.pb strata-v1.tar.gz SHA256SUMS
+  notify:
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: contract-dispatch
+    steps:
+      - uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        id: app
+        with:
+          app-id: ${{ vars.DISPATCH_APP_ID }}
+          private-key: ${{ secrets.DISPATCH_APP_KEY }}
+          owner: suppakorn-tae
+          repositories: nephos-platform
+          permission-contents: write
+      - env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          DIGEST: ${{ needs.publish.outputs.digest }}
+        run: |
+          gh api repos/suppakorn-tae/nephos-platform/dispatches -f event_type=strata-release \
+            -f "client_payload[tag]=$TAG" -f "client_payload[sha256]=$DIGEST"

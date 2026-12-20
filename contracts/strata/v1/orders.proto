@@ -1,0 +1,258 @@
+// OrderService: local root or an optional controller issues orders (H-9, H-40).
+//
+// Served by every Strata. Nephos calls only the Strata on its own node, the
+// leader (D-65); the leader forwards each order to the target node by calling
+// that node's OrderService over gRPC + mTLS (D-80). stratactl calls the local
+// node over the Unix socket (H-40). An order is saved to the target's local
+// spec (spec_workload, spec_vpc, spec_node, order_log) before the call returns, so it
+// survives a power cut (H-1, H-10).
+syntax = "proto3";
+
+package strata.v1;
+
+import "google/protobuf/timestamp.proto";
+import "strata/v1/common.proto";
+
+option go_package = "nephos.dev/strata/api/v1;stratav1";
+
+service OrderService {
+  // Apply one or more spec changes on one node, in order. Idempotent per
+  // OrderMeta.order_id. Default deadline 10 s. Returns once the target node has
+  // written the local spec, not when the reconcile loop has finished: progress
+  // comes back on StatusService.Watch.
+  rpc Apply(ApplyRequest) returns (ApplyResponse);
+
+  // Replace everything Nephos owns on one node with this full state. Nephos
+  // calls it for every node when it starts on a new leader or a node comes
+  // back, because it does not adopt changes made with stratactl (H-40).
+  // Managed mode only. Workloads missing from the set are destroyed (H-11). Client-streamed
+  // because a node's spec can be large.
+  rpc ReplaceNodeSpec(stream NodeSpecChunk) returns (ApplyResponse);
+
+  // Start long-running work (snapshot, backup, cold move...). Returns when
+  // the task is queued on the target node; progress comes on StatusService.
+  rpc RunTask(RunTaskRequest) returns (RunTaskResponse);
+
+  // Cancel a queued task. A running task is cancelled only if it is safe to
+  // stop (an image pull or a backup read), else FAILED_PRECONDITION.
+  rpc CancelTask(CancelTaskRequest) returns (CancelTaskResponse);
+
+  // Read back the node's local spec, for Nephos's drift check and stratactl.
+  rpc GetNodeSpec(GetNodeSpecRequest) returns (NodeSpec);
+}
+
+message ApplyRequest {
+  OrderMeta meta = 1;
+  string node_id = 2;  // target node; the leader forwards when it isn't itself
+  repeated SpecChange changes = 3;
+}
+
+message SpecChange {
+  oneof change {
+    WorkloadSpec put_workload = 1;   // create or update; generation must grow
+    DeleteWorkload delete_workload = 2;
+    PowerAction power = 3;           // start, stop, restart (order_log.action)
+    VpcConfig put_vpc = 4;
+    RemoveVpc remove_vpc = 5;        // the node no longer hosts any of its workloads (H-24)
+    // Commit to spec_node with the order. Replay of an identical generation
+    // is a no-op. Reject older generations and conflicting same-generation writes.
+    NodeConfig put_node_config = 6;
+    VolumeChange volume = 7;         // detached data volumes, grow, attach, detach
+  }
+}
+
+message DeleteWorkload {
+  string workload_id = 1;
+  repeated string keep_volume_ids = 2;  // D-28, D-74: keep these as detached volumes
+}
+
+message PowerAction {
+  enum Action {
+    ACTION_UNSPECIFIED = 0;
+    ACTION_START = 1;
+    ACTION_STOP = 2;
+    ACTION_RESTART = 3;
+  }
+  string workload_id = 1;
+  Action action = 2;
+  bool force = 3;            // pull the plug (C25)
+  uint32 timeout_s = 4;      // graceful wait before forcing off; default 120
+}
+
+message RemoveVpc {
+  string vpc_id = 1;
+}
+
+message VolumeChange {
+  enum Op {
+    OP_UNSPECIFIED = 0;
+    OP_CREATE = 1;   // blank or from a snapshot
+    OP_GROW = 2;     // only grows (H-46)
+    OP_ATTACH = 3;   // hot attach to a running Orb on this node
+    OP_DETACH = 4;
+    OP_DELETE = 5;
+  }
+  Op op = 1;
+  Disk disk = 2;
+  string workload_id = 3;         // attach target
+  string from_snapshot_id = 4;    // OP_CREATE from a snapshot (S6)
+}
+
+message ApplyResponse {
+  string node_id = 1;
+  repeated ChangeResult results = 2;  // one per change, same order
+  uint64 order_seq = 3;               // order_log.seq on the target node
+}
+
+message ChangeResult {
+  enum Outcome {
+    OUTCOME_UNSPECIFIED = 0;
+    OUTCOME_ACCEPTED = 1;          // written to the local spec
+    OUTCOME_ALREADY_APPLIED = 2;   // same order_id seen before
+    OUTCOME_REJECTED = 3;          // see reason; nothing changed for this item
+  }
+  Outcome outcome = 1;
+  string reason = 2;              // e.g. "pool at 92%, new disks blocked" (H-36)
+  string reason_code = 3;         // POOL_FULL, NO_CAPACITY, DEVICE_BUSY, GENERATION_NOT_NEWER, ...
+}
+
+message NodeSpecChunk {
+  OrderMeta meta = 1;    // first chunk only
+  string node_id = 2;    // first chunk only
+  repeated WorkloadSpec workloads = 3;
+  repeated VpcConfig vpcs = 4;
+  NodeConfig node_config = 5;
+  repeated Disk detached_volumes = 6;
+  bool last = 7;
+}
+
+message GetNodeSpecRequest {
+  string node_id = 1;
+}
+
+message NodeSpec {
+  string node_id = 1;
+  repeated WorkloadSpecEntry workloads = 2;
+  repeated VpcConfig vpcs = 3;
+  NodeConfig node_config = 4;
+  repeated Disk detached_volumes = 5;
+}
+
+message WorkloadSpecEntry {
+  WorkloadSpec spec = 1;
+  Issuer last_order_source = 2;   // who set it last: Nephos or stratactl (H-40)
+  uint64 order_seq = 3;
+  google.protobuf.Timestamp updated_at = 4;
+  bool tombstone = 5;             // deleted, destroy pending (H-11)
+}
+
+// Long-running work on one node (local_task). The task id is Nephos's job id.
+message RunTaskRequest {
+  OrderMeta meta = 1;
+  string node_id = 2;
+  string task_id = 3;
+  oneof task {
+    SnapshotCreate snapshot_create = 10;
+    SnapshotDelete snapshot_delete = 11;
+    SnapshotRollback snapshot_rollback = 12;
+    BackupRun backup_run = 13;
+    BackupRestore backup_restore = 14;
+    BackupDelete backup_delete = 15;
+    MoveOut move_out = 16;
+    MoveIn move_in = 17;
+    ImagePull image_pull = 18;
+    ImageImport image_import = 19;
+    DbCopy db_copy = 20;
+    Upgrade upgrade = 21;
+  }
+}
+
+message SnapshotCreate {
+  repeated SnapshotTarget targets = 1;  // one per volume, same name (C23)
+}
+message SnapshotTarget {
+  string snapshot_id = 1;
+  string volume_id = 2;
+}
+message SnapshotDelete {
+  string snapshot_id = 1;
+}
+message SnapshotRollback {
+  string snapshot_id = 1;
+  string safety_snapshot_id = 2;  // take this first when set (S7)
+  bool restart_workload = 3;      // stop, roll back, start
+}
+
+// D-93: thin snapshot, read out, compress into one file per disk, delete the snapshot.
+message BackupRun {
+  string backup_id = 1;
+  string workload_id = 2;
+  repeated string volume_ids = 3;
+  string folder = 4;
+  uint64 bandwidth_bps = 5;  // this run's share of the cluster cap (D-96, D-103)
+}
+message BackupRestore {
+  string backup_id = 1;
+  repeated BackupFile files = 2;
+  oneof target {
+    WorkloadSpec new_workload = 3;      // restore as a new Orb (S10)
+    string replace_workload_id = 4;     // replace its disks; it stops first
+  }
+}
+message BackupFile {
+  string volume_id = 1;   // the volume to (re)create
+  string path = 2;
+  uint64 size_bytes = 3;
+}
+message BackupDelete {
+  string backup_id = 1;
+  repeated string paths = 2;
+}
+
+// D-71 cold move: the source stops the workload and serves its thin layers,
+// the target pulls the base image, imports the layers and starts it.
+message MoveOut {
+  string workload_id = 1;
+  string target_node_id = 2;
+}
+message MoveIn {
+  WorkloadSpec spec = 1;          // with the target's pool ids
+  string source_node_id = 2;
+}
+message ImagePull {
+  string image_id = 1;
+  string source_path = 2;  // NAS path, empty for peer pulls
+  string pool_id = 3;
+  string sha256 = 4;
+  string source_node_id = 5; // exactly one source: peer ReadBlob or NAS path
+}
+message ImageImport {
+  string image_id = 1;
+  string source_url = 2;   // download into the library (A16)
+  string dest_path = 3;
+  string expected_sha256 = 4; // required for verified downloads
+  uint64 expected_size_bytes = 5;
+}
+message DbCopy {
+  string folder = 1;  // D-92
+}
+message Upgrade {
+  string package_sha256 = 1;
+  string package_path = 2;  // staged .deb (D-16)
+  bool rollback = 3;        // go back to node_identity.previous_version (H-39)
+}
+
+message RunTaskResponse {
+  string task_id = 1;
+  TaskState state = 2;  // QUEUED or RUNNING
+  uint64 order_seq = 3;
+}
+
+message CancelTaskRequest {
+  OrderMeta meta = 1;
+  string node_id = 2;
+  string task_id = 3;
+}
+message CancelTaskResponse {
+  TaskState state = 1;
+}

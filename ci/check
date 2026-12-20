@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Run the same repository checks locally and on pull requests.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+cargo test --workspace --all-features --locked
+python3 database/schema_check.py
+python3 ci/contract.py "$@"
+python3 ci/test_contract.py

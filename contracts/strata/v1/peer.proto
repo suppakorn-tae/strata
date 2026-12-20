@@ -1,0 +1,212 @@
+// PeerService: Strata to Strata, over gRPC + mTLS with node certificates (D-80).
+//
+// Carries the Raft protocol for openraft's network trait (D-54, D-98), status
+// and metrics from each node to the leader, direct virtual IP updates
+// between the nodes of a VPC (H-50), certificate renewal, and data copies
+// for cold moves (D-71). Forwarded orders use the target node's own
+// OrderService and ConsoleService, called by the leader (D-65).
+syntax = "proto3";
+
+package strata.v1;
+
+import "google/protobuf/timestamp.proto";
+import "strata/v1/common.proto";
+import "strata/v1/status.proto";
+import "strata/v1/metrics.proto";
+
+option go_package = "nephos.dev/strata/api/v1;stratav1";
+
+service PeerService {
+  // ---- Raft (openraft RaftNetworkV2) ----
+  rpc AppendEntries(AppendEntriesRequest) returns (AppendEntriesResponse);
+  rpc Vote(VoteRequest) returns (VoteResponse);
+  // Full snapshot, streamed in chunks; include only active owners:
+  // Strata's state machine and, in managed mode, the node's nephos.db copy (D-61).
+  rpc InstallSnapshot(stream SnapshotChunk) returns (InstallSnapshotResponse);
+  // The leader tells a caught-up voter to take over now (D-58).
+  rpc TransferLeader(TransferLeaderRequest) returns (TransferLeaderResponse);
+
+  // ---- reporting, node -> leader ----
+  rpc PushStatus(stream StatusEvent) returns (stream StatusAck);
+  rpc PushMetrics(stream MetricBatch) returns (stream MetricAck);
+
+  // ---- virtual IPs, node -> the other nodes of the VPC (H-50) ----
+  // The holder's node checks that the NIC is allowed, then tells every node
+  // hosting the VPC to point the address at the new holder. Works while
+  // Nephos is down; Nephos learns the holder later from PushStatus.
+  rpc AnnounceVip(VipAnnouncement) returns (VipAnnouncementAck);
+
+  // Every member persists the activation fence before returning inventory.
+  // Only the current leader and committed transition may set or release it.
+  rpc CheckActivation(CheckActivationRequest) returns (CheckActivationResponse);
+
+  // ---- trust ----
+  // The receiving member asks the leader to check the peer identity and
+  // certificate serial observed on its inbound mTLS connection. The leader
+  // verifies the receiver's own mTLS identity and uses a quorum-confirmed
+  // read before answering. No successful authorization is cached across
+  // operations. Long transfers recheck before sending each bounded window.
+  // A window's 1 s deadline starts when the receiver sends this check, not
+  // when the answer arrives. Ignore a response after that deadline.
+  rpc CheckPeerAccess(CheckPeerAccessRequest) returns (CheckPeerAccessResponse);
+
+  // A node renews its 2-month certificate with its current one (H-27). The
+  // Strata leader checks membership and revocation before signing.
+  rpc RenewCertificate(RenewCertificateRequest) returns (RenewCertificateResponse);
+
+  // ---- data, node -> node ----
+  // Stream a volume's thin layer (cold move, D-71) or a verified original or cached base image
+  // when there is no NAS (H-32, H-33).
+  rpc ReadBlob(ReadBlobRequest) returns (stream BlobChunk);
+}
+
+enum EntryOwner {
+  ENTRY_OWNER_UNSPECIFIED = 0;
+  ENTRY_OWNER_STRATA = 1;      // Strata's state machine (cluster, member, revoked_certificate)
+  ENTRY_OWNER_NEPHOS = 2;      // a SQLite changeset for nephos.db (D-61)
+  ENTRY_OWNER_MEMBERSHIP = 3;  // openraft membership config
+  ENTRY_OWNER_BLANK = 4;       // leader's no-op on election
+}
+
+message RaftVote {
+  uint64 term = 1;
+  string node_id = 2;
+  bool committed = 3;
+}
+
+message LogId {
+  uint64 term = 1;
+  string leader_node_id = 2;
+  uint64 index = 3;
+}
+
+message Entry {
+  LogId log_id = 1;
+  EntryOwner owner = 2;
+  bytes payload = 3;  // raft_log.payload
+}
+
+message AppendEntriesRequest {
+  RaftVote vote = 1;
+  LogId prev_log_id = 2;
+  repeated Entry entries = 3;
+  LogId leader_commit = 4;
+}
+
+message AppendEntriesResponse {
+  oneof result {
+    bool success = 1;
+    LogId partial_success = 2;
+    bool conflict = 3;
+    RaftVote higher_vote = 4;
+  }
+}
+
+message VoteRequest {
+  RaftVote vote = 1;
+  LogId last_log_id = 2;
+}
+
+message VoteResponse {
+  RaftVote vote = 1;
+  bool vote_granted = 2;
+  LogId last_log_id = 3;
+}
+
+message SnapshotChunk {
+  RaftVote vote = 1;           // first chunk
+  SnapshotMeta meta = 2;       // first chunk
+  EntryOwner owner = 3;        // which part this chunk belongs to
+  uint64 offset = 4;
+  bytes data = 5;
+  bool done = 6;               // last chunk of the whole snapshot
+}
+
+message SnapshotMeta {
+  LogId last_log_id = 1;
+  bytes last_membership = 2;
+  string snapshot_id = 3;
+  string sha256_strata = 4;
+  string sha256_nephos = 5; // empty in standalone mode
+  uint64 strata_size_bytes = 6;
+  optional uint64 nephos_size_bytes = 7; // absent when the Nephos part is absent
+}
+
+message InstallSnapshotResponse {
+  RaftVote vote = 1;
+}
+
+message TransferLeaderRequest {
+  RaftVote from_leader = 1;
+  string to_node_id = 2;
+  LogId last_log_id = 3;
+}
+
+message TransferLeaderResponse {}
+
+message VipAnnouncement {
+  string vpc_id = 1;
+  string vip_id = 2;
+  string address = 3;
+  string holder_nic_id = 4;
+  string holder_mac = 5;
+  string holder_node_id = 6;
+  string holder_vtep_ip = 7;
+  google.protobuf.Timestamp at = 8;
+}
+
+message VipAnnouncementAck {
+  bool updated = 1;
+}
+
+message RenewCertificateRequest {
+  string node_id = 1;
+  bytes csr_der = 2;
+}
+
+message RenewCertificateResponse {
+  bytes cert_der = 1;
+  string serial = 2;
+  google.protobuf.Timestamp not_after = 3;
+}
+
+message CheckPeerAccessRequest {
+  string peer_node_id = 1;
+  string peer_cert_serial = 2;
+}
+
+message CheckPeerAccessResponse {
+  LogId checked_at = 1; // success means both parties are active at this applied log position
+}
+
+message ReadBlobRequest {
+  OrderMeta meta = 1;
+  oneof blob {
+    string volume_id = 2;
+    string image_id = 3;
+  }
+  uint64 offset = 4;  // resume after a dropped link (H-12)
+}
+
+message BlobChunk {
+  uint64 offset = 1;
+  bytes data = 2;      // only allocated thin blocks; holes are skipped
+  bool hole = 3;       // the range [offset, offset + hole_len) is zero
+  uint64 hole_len = 4;
+  bool done = 5;
+  string sha256 = 6;   // on the last chunk
+}
+
+message CheckActivationRequest {
+  uint64 leader_term = 1;
+  uint64 commit_index = 2;
+  string request_id = 3;
+  bool check_only = 4;
+  string mode = 5; // committed outcome: standalone, preparing, nephos
+}
+
+message CheckActivationResponse {
+  repeated string blockers = 1; // kind/resource_id
+  string request_id = 2;
+  uint64 mode_index = 3; // persisted index; nodes only acknowledge a fence after quiescing mutators
+}

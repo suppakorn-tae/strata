@@ -1,0 +1,6 @@
+# Local build output and developer settings.
+target/
+__pycache__/
+.venv/
+.env
+.DS_Store

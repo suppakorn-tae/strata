@@ -1,0 +1,196 @@
+// ClusterService: the cluster Strata forms with Raft (D-54..D-60, D-87, D-97, D-104).
+//
+// Served by every Strata; writes go to the leader (a follower answers
+// FAILED_PRECONDITION with the leader's id in ErrorInfo metadata). Nephos
+// and stratactl both use it. All of it works while Nephos is down.
+syntax = "proto3";
+
+package strata.v1;
+
+import "google/protobuf/timestamp.proto";
+import "strata/v1/common.proto";
+
+option go_package = "nephos.dev/strata/api/v1;stratav1";
+
+service ClusterService {
+  // Local root or the authorized controller. Only the hash is persisted.
+  rpc CreateJoinToken(CreateJoinTokenRequest) returns (CreateJoinTokenResponse);
+
+  // D-97: one call that reports the leader, which nodes are up and whether
+  // quorum holds. Nephos checks it before a risky change (a move, a node
+  // removal) and refuses without quorum. Served from local state on any node.
+  rpc GetStatus(GetStatusRequest) returns (ClusterStatus);
+
+  // Streams leadership changes to the local Nephos. Nephos runs only on the
+  // leader's node (D-55): in managed mode Strata starts nephos.service when it becomes leader
+  // and stops it when it loses leadership; this stream tells Nephos its term,
+  // which it puts on every StoreService.Propose as a fencing token.
+  rpc WatchLeadership(WatchLeadershipRequest) returns (stream LeadershipEvent);
+
+  rpc GetConfig(GetConfigRequest) returns (ClusterConfig);
+  // Refused with INVALID_ARGUMENT (reason UNSAFE_LEASE_TIMING) unless
+  // lease_ms + drift_margin_ms < election_timeout_ms (D-38, D-104).
+  rpc UpdateConfig(UpdateConfigRequest) returns (ClusterConfig);
+
+  // Preferred control node and leader rank (D-57, D-58).
+  rpc UpdateMember(UpdateMemberRequest) returns (Member);
+
+  // Admin removes a node: revoke its certificate (written as a Strata Raft
+  // entry, revoked_certificate) and drop it from the membership (H-27).
+  // Refused without quorum. One membership change at a time (D-59).
+  rpc RemoveMember(RemoveMemberRequest) returns (Member);
+
+  // Hand leadership to a given voter now (D-58 hand-back, planned upgrades).
+  rpc TransferLeadership(TransferLeadershipRequest) returns (ClusterStatus);
+}
+
+enum ManagementMode {
+  MANAGEMENT_MODE_UNSPECIFIED = 0;
+  MANAGEMENT_MODE_STANDALONE = 1;
+  MANAGEMENT_MODE_PREPARING = 2;
+  MANAGEMENT_MODE_NEPHOS = 3;
+}
+
+message CreateJoinTokenRequest {
+  string node_name = 1;
+  string disk_device = 2;
+  uint32 ttl_s = 3;
+}
+
+message CreateJoinTokenResponse {
+  string id = 1;
+  string token = 2;
+  string ca_sha256 = 3;
+  google.protobuf.Timestamp expires_at = 4;
+}
+
+message GetStatusRequest {
+  // For a fresh interface check by Nephos, the leader asks the target
+  // member for its local interface inventory over the authenticated node
+  // connection. Omit for the ordinary cluster status view. Return
+  // NOT_FOUND for an unknown member or UNAVAILABLE if it cannot be reached.
+  optional string refresh_interfaces_node_id = 1;
+  // Require a quorum-confirmed read from the leader. Used by activation
+  // participants before accepting a change to their durable fence.
+  bool require_quorum = 2;
+}
+
+message ClusterStatus {
+  string cluster_id = 1;
+  string leader_node_id = 2;
+  uint64 term = 3;
+  bool quorum = 4;          // a majority of voters is reachable
+  uint32 voters = 5;        // v
+  uint32 voters_up = 6;
+  uint32 majority = 7;      // q = floor(v/2) + 1
+  uint32 can_lose = 8;      // f = floor((v-1)/2)
+  repeated MemberStatus members = 9;
+  uint64 commit_index = 10;
+  string vip_address = 11;
+  // Lowest Strata API minor version across all members; Nephos uses a new
+  // feature only when every node has it (rolling upgrades, H-39).
+  uint32 api_minor_min = 12;
+  google.protobuf.Timestamp as_of = 13;
+  ManagementMode management_mode = 14;
+  optional uint64 shared_image_free_bytes = 15; // absent when no NAS is mounted
+  uint64 management_mode_index = 16; // log index of the current mode transition
+  optional string activation_id = 17; // present for preparation and managed mode
+}
+
+message MemberStatus {
+  Member member = 1;
+  bool up = 2;
+  google.protobuf.Timestamp last_seen = 3;
+  google.protobuf.Timestamp down_since = 4;
+  google.protobuf.Timestamp stand_in_at = 5;  // when a stand-in will be promoted (D-59)
+  bool stand_in = 6;                          // voting in place of a preferred node (D-60)
+  uint64 matched_index = 7;                   // replication progress, voters and learners
+  string strata_version = 8;
+  uint32 api_minor = 9;
+  string cert_serial = 10;
+  google.protobuf.Timestamp cert_not_after = 11;
+  optional uint64 image_free_bytes = 12; // local library after reservations, absent if unknown
+  repeated HostInterface interfaces = 13;
+}
+
+message HostInterface {
+  string name = 1;
+  bool link_up = 2;
+  optional uint32 vlan_id = 3; // present only for a reported tag
+}
+
+// strata-cluster.sql member.
+message Member {
+  string node_id = 1;
+  string name = 2;
+  string address = 3;
+  uint32 grpc_port = 4;
+  enum Role {
+    ROLE_UNSPECIFIED = 0;
+    ROLE_VOTER = 1;
+    ROLE_LEARNER = 2;
+    ROLE_COMPUTE = 3;
+  }
+  Role role = 5;
+  bool preferred = 6;
+  uint32 leader_rank = 7;  // lower = higher rank
+  google.protobuf.Timestamp joined_at = 8;
+  google.protobuf.Timestamp removed_at = 9;
+}
+
+message WatchLeadershipRequest {
+  string node_id = 1;  // the caller's node; Nephos passes its own
+}
+
+message LeadershipEvent {
+  bool is_leader = 1;     // this node leads
+  uint64 term = 2;
+  string leader_node_id = 3;
+  // The Nephos side of the log this node has applied (store_applied). A new
+  // leader's Nephos waits until it reaches commit_index before serving reads.
+  uint64 nephos_applied_index = 4;
+  uint64 commit_index = 5;
+}
+
+message GetConfigRequest {}
+
+// strata-cluster.sql cluster.
+message ClusterConfig {
+  string cluster_id = 1;
+  string name = 2;
+  string vip_address = 3;
+  uint32 vip_prefix_len = 4;
+  uint32 voter_target = 5;         // D-56, default 3
+  uint64 promotion_wait_ms = 6;    // D-59, default 300000
+  uint64 lease_ms = 7;             // L, default 4000
+  uint64 election_timeout_ms = 8;  // E, default 6000
+  uint64 drift_margin_ms = 9;      // default 500
+  uint32 underlay_mtu = 10;        // 1500 or 9000 (D-41)
+  google.protobuf.Timestamp updated_at = 11;
+}
+
+message UpdateConfigRequest {
+  OrderMeta meta = 1;
+  ClusterConfig config = 2;
+  // Field names to change (google.protobuf.FieldMask style, as plain strings to
+  // keep the contract readable); empty = every settable field.
+  repeated string update_fields = 3;
+}
+
+message UpdateMemberRequest {
+  OrderMeta meta = 1;
+  string node_id = 2;
+  optional bool preferred = 3;
+  optional uint32 leader_rank = 4;
+}
+
+message RemoveMemberRequest {
+  OrderMeta meta = 1;
+  string node_id = 2;
+  string cert_serial = 3;  // to revoke (H-27)
+}
+
+message TransferLeadershipRequest {
+  OrderMeta meta = 1;
+  string to_node_id = 2;
+}

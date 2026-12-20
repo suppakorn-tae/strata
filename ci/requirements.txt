@@ -1,0 +1,2 @@
+# Python tooling used only for contract verification.
+protobuf==7.34.1

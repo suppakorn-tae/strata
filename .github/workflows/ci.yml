@@ -1,0 +1,44 @@
+# Require this stable check on every PR, merge group and main revision.
+name: CI
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  verify:
+    name: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends protobuf-compiler
+          python3 -m venv .venv
+          .venv/bin/pip install --only-binary=:all: -r ci/requirements.txt
+      - name: Check build, stores and contract
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+        run: |
+          source .venv/bin/activate
+          if [[ "$BASE" =~ ^[0-9a-f]{40}$ && "$BASE" != 0000000000000000000000000000000000000000 ]]; then
+            git show "$BASE:contracts/strata.pb" > "$RUNNER_TEMP/base.pb"
+            ci/check --base "$RUNNER_TEMP/base.pb"
+          else
+            ci/check
+          fi
+          tag=$(git tag --merged HEAD --list 'v[0-9]*' --sort=-v:refname | head -1)
+          if [[ -n "$tag" ]]; then
+            git show "$tag:contracts/strata.pb" > "$RUNNER_TEMP/released.pb"
+            python3 ci/contract.py --base "$RUNNER_TEMP/released.pb"
+          fi

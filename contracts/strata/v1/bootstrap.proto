@@ -1,0 +1,50 @@
+// Local root only, through the Strata Unix socket. No external controller required.
+syntax = "proto3";
+
+package strata.v1;
+
+import "strata/v1/cluster.proto";
+import "strata/v1/join.proto";
+
+option go_package = "nephos.dev/strata/api/v1;stratav1";
+
+service BootstrapService {
+  // Fresh node only. Generate cluster and member ids, CA, first voter and node certificate.
+  rpc Init(InitRequest) returns (ClusterStatus);
+  // Leader only. Freeze writes on all members, then recheck all inventory.
+  // On blockers return their identities without deleting anything. Same request_id resumes.
+  rpc EnableNephos(EnableNephosRequest) returns (EnableNephosResponse);
+}
+
+message InitRequest {
+  NodeFacts facts = 1;
+  string cluster_name = 2;
+  string vip_address = 3;
+  uint32 vip_prefix_len = 4;
+  string interface = 5;
+}
+
+message EnableNephosRequest {
+  string request_id = 1;
+  bool check_only = 2; // advisory, never reused as proof of emptiness
+}
+
+message EnableNephosResponse {
+  ManagementMode mode = 1;
+  repeated ActivationBlocker blockers = 2;
+  ActivationOutcome outcome = 3;
+  uint64 mode_index = 4; // committed preparation or terminal outcome for this request
+}
+
+enum ActivationOutcome {
+  ACTIVATION_OUTCOME_UNSPECIFIED = 0; // check-only call
+  ACTIVATION_OUTCOME_PREPARING = 1;
+  ACTIVATION_OUTCOME_ABORTED = 2;
+  ACTIVATION_OUTCOME_ENABLED = 3;
+}
+
+message ActivationBlocker {
+  string node_id = 1;
+  string kind = 2; // unreachable, incompatible, workload, volume, snapshot, network, image, task...
+  string resource_id = 3;
+}

@@ -1,0 +1,153 @@
+// NodeAdminService: the stratactl API (H-40, D-63, D-64).
+//
+// Served on /run/strata/strata.sock, root only (the socket is 0600 and Strata
+// checks SO_PEERCRED uid 0). It works while Nephos is down. stratactl also
+// uses BootstrapService, ClusterService, OrderService and ConsoleService on the same socket. Orders it sends
+// are ordinary orders with issuer STRATACTL; the newest order wins, and
+// Nephos resends its own state when it comes back (H-40).
+syntax = "proto3";
+
+package strata.v1;
+
+import "google/protobuf/timestamp.proto";
+import "strata/v1/common.proto";
+import "strata/v1/orders.proto";
+import "strata/v1/status.proto";
+import "strata/v1/console.proto";
+import "strata/v1/cluster.proto";
+
+option go_package = "nephos.dev/strata/api/v1;stratav1";
+
+service NodeAdminService {
+  // Standalone: use OrderService.Apply for workload, disk, VPC and node
+  // specs and RunTask for imports, snapshots, backups and moves. No project.
+  // Root commands remain available in managed mode even with Nephos healthy.
+  // They apply immediately. Reconciliation can restore the managed spec (H-40).
+  // stratactl status
+  rpc GetNodeStatus(GetNodeStatusRequest) returns (NodeStatusReport);
+  // stratactl list / show
+  rpc ListWorkloads(ListWorkloadsRequest) returns (ListWorkloadsResponse);
+  rpc GetWorkload(GetWorkloadRequest) returns (LocalWorkload);
+  // stratactl start | stop | restart <workload>
+  rpc Power(LocalPowerRequest) returns (ApplyResponse);
+  // stratactl stop-all: stop every workload under strata.slice, then Strata
+  // itself (D-63). `systemctl stop strata.slice strata.service` does the same.
+  rpc StopAll(StopAllRequest) returns (StopAllResponse);
+  // stratactl orders / tasks: what this node was told and is doing
+  rpc ListOrders(ListOrdersRequest) returns (ListOrdersResponse);
+  rpc ListTasks(ListTasksRequest) returns (ListTasksResponse);
+  // stratactl logs [<workload>]: the systemd journal of Strata or a workload unit
+  rpc Journal(JournalRequest) returns (stream LogLine);
+  // stratactl upgrade <file.deb> | rollback (H-8, H-39)
+  rpc Upgrade(stream UpgradeChunk) returns (UpgradeResponse);
+  rpc Rollback(RollbackRequest) returns (UpgradeResponse);
+}
+
+message GetNodeStatusRequest {}
+
+message NodeStatusReport {
+  string node_id = 1;
+  string name = 2;
+  string cluster_id = 3;
+  Member.Role role = 4;
+  bool is_leader = 5;
+  ClusterStatus cluster = 6;        // as this node sees it
+  bool nephos_reachable = 7;        // a Nephos order or ack in the last minute
+  string strata_version = 8;
+  string previous_version = 9;
+  google.protobuf.Timestamp cert_not_after = 10;
+  repeated PoolUsage pools = 11;
+  uint32 workloads_running = 12;
+  uint32 workloads_total = 13;
+  uint32 tasks_running = 14;
+  uint64 metric_buffer_rows = 15;   // samples waiting for Nephos
+}
+
+message ListWorkloadsRequest {
+  WorkloadKind kind = 1;  // unspecified = all
+}
+
+message ListWorkloadsResponse {
+  repeated LocalWorkload workloads = 1;
+}
+
+message GetWorkloadRequest {
+  string workload_id_or_name = 1;
+}
+
+message LocalWorkload {
+  WorkloadSpecEntry spec = 1;
+  WorkloadObserved observed = 2;
+  string unit_name = 3;       // runtime_unit
+  string cgroup_path = 4;
+  int32 pid = 5;
+  google.protobuf.Timestamp started_at = 6;
+}
+
+message LocalPowerRequest {
+  string workload_id_or_name = 1;
+  PowerAction.Action action = 2;
+  bool force = 3;
+  uint32 timeout_s = 4;
+}
+
+message StopAllRequest {
+  bool force = 1;
+  uint32 timeout_s = 2;
+  bool stop_strata = 3;  // default true
+}
+
+message StopAllResponse {
+  uint32 stopped = 1;
+  repeated string failed_workload_ids = 2;
+}
+
+message ListOrdersRequest {
+  uint32 limit = 1;
+  string resource_id = 2;
+}
+
+message ListOrdersResponse {
+  repeated OrderLogEntry orders = 1;
+}
+
+// order_log.
+message OrderLogEntry {
+  uint64 seq = 1;
+  google.protobuf.Timestamp received_at = 2;
+  Issuer source = 3;
+  string resource_type = 4;
+  string resource_id = 5;
+  string action = 6;
+  uint64 generation = 7;
+  string payload_sha256 = 8;
+}
+
+message ListTasksRequest {
+  bool running_only = 1;
+}
+
+message ListTasksResponse {
+  repeated TaskProgress tasks = 1;
+}
+
+message JournalRequest {
+  string workload_id_or_name = 1;  // empty = Strata's own journal
+  uint32 tail = 2;
+  bool follow = 3;
+  google.protobuf.Timestamp since = 4;
+}
+
+message UpgradeChunk {
+  bytes data = 1;
+  string sha256 = 2;  // on the last chunk
+  bool last = 3;
+}
+
+message UpgradeResponse {
+  string from_version = 1;
+  string to_version = 2;
+  bool workloads_untouched = 3;  // always true: workloads live in their own units (D-63, H-39)
+}
+
+message RollbackRequest {}

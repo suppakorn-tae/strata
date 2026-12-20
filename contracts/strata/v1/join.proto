@@ -1,0 +1,57 @@
+// JoinService: a new node joins with a one-time token (H-26).
+//
+// Served by the leader on the virtual IP. This is the one call without a
+// client certificate: the new node has none yet. It pins the server with the
+// CA hash carried in the token, so it can't be tricked by a machine posing as
+// the cluster; the server checks the token (Strata CA, H-26) before
+// it signs anything. Run by `stratad join --token ... --disk ...` (A4).
+//
+// Token format: njt_<base62(cluster vip, CA SHA-256 prefix, token id, secret)>,
+// so the command needs no other address (like k3s's token with a CA hash).
+syntax = "proto3";
+
+package strata.v1;
+
+import "strata/v1/cluster.proto";
+import "strata/v1/status.proto";
+
+option go_package = "nephos.dev/strata/api/v1;stratav1";
+
+service JoinService {
+  // On success the node holds a 2-month certificate (H-27) and joins as a
+  // compute member; the leader promotes it later if voters are needed (D-59).
+  //   UNAUTHENTICATED     token unknown, used or expired
+  //   FAILED_PRECONDITION MTU probe failed (D-45) or name taken
+  //   UNAVAILABLE         no quorum or management transition in progress
+  rpc Join(JoinRequest) returns (JoinResponse);
+}
+
+message JoinRequest {
+  string token = 1;
+  bytes csr_der = 2;     // the node made its own key; it never leaves the node
+  NodeFacts facts = 3;
+}
+
+message NodeFacts {
+  string name = 1;
+  string address = 2;        // management IP
+  uint32 grpc_port = 3;
+  uint32 cpu_threads = 4;    // t_n (D-46)
+  uint64 ram_mib = 5;        // M_n
+  string disk_device = 6;    // disk or partition for VM disks (D-51)
+  uint64 disk_bytes = 7;
+  repeated LocalDevice devices = 8;
+  string strata_version = 9;
+  uint32 api_minor = 10;
+  bool mtu_probe_ok = 11;    // full-size don't-fragment ping to every member (D-45)
+}
+
+message JoinResponse {
+  string node_id = 1;
+  string cluster_id = 2;
+  bytes cert_der = 3;
+  string cert_serial = 4;
+  bytes ca_cert_der = 5;
+  ClusterConfig config = 6;
+  repeated Member members = 7;
+}

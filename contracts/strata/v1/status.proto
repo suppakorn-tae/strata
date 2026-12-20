@@ -1,0 +1,170 @@
+// StatusService: what Strata observes, back to Nephos (H-25, H-41, D-97).
+//
+// The leader merges the status of every node (each node pushes to the leader
+// with PeerService.PushStatus) into one stream for Nephos. Each event carries
+// the node's own sequence number; Nephos acks what it has stored, and only
+// then does the node set reported_at (workload_observed, local_task), so
+// nothing is lost across a Nephos restart or a leader change.
+syntax = "proto3";
+
+package strata.v1;
+
+import "google/protobuf/timestamp.proto";
+import "strata/v1/common.proto";
+
+option go_package = "nephos.dev/strata/api/v1;stratav1";
+
+service StatusService {
+  // Bidirectional: Strata streams events, Nephos streams acks. On connect,
+  // Strata first sends a full snapshot of every node it can reach
+  // (snapshot_begin ... snapshot_end), then deltas. No deadline; Nephos
+  // reconnects with backoff.
+  rpc Watch(stream StatusAck) returns (stream StatusEvent);
+}
+
+message StatusAck {
+  // Highest sequence Nephos has stored, per node. Strata may drop anything at
+  // or below it from its report queue.
+  map<string, uint64> acked_seq = 1;
+}
+
+message StatusEvent {
+  string node_id = 1;
+  uint64 seq = 2;  // per node, grows by one
+  google.protobuf.Timestamp observed_at = 3;
+  oneof event {
+    SnapshotMarker snapshot_begin = 10;
+    SnapshotMarker snapshot_end = 11;
+    WorkloadObserved workload = 12;
+    VolumeObserved volume = 13;
+    SnapshotObserved snapshot = 14;
+    TaskProgress task = 15;
+    VirtualIpHolder vip_holder = 16;
+    NodeHealth node = 17;
+    PoolUsage pool = 18;
+    ImageCacheChange image_cache = 19;
+    DeviceInventory devices = 20;
+    OrderApplied order_applied = 21;
+    Alarm alarm = 22;
+  }
+}
+
+message SnapshotMarker {
+  uint64 events = 1;
+}
+
+message WorkloadObserved {
+  string workload_id = 1;
+  WorkloadState state = 2;
+  uint64 observed_generation = 3;  // workload_status.observed_generation
+  string message = 4;              // e.g. "cloud-init done", "OOM-killed, restarting"
+  uint32 restarts = 5;             // crashed and restarted by Strata (H-9)
+  uint64 booted_in_ms = 6;         // Sparks (M2.3)
+  string resize_mode = 7;          // live, restart
+}
+
+message VolumeObserved {
+  string volume_id = 1;
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    STATE_CREATING = 1;
+    STATE_READY = 2;
+    STATE_LOST = 3;     // the node's disk died (H-21)
+    STATE_DELETING = 4;
+    STATE_GONE = 5;
+  }
+  State state = 2;
+  uint64 size_bytes = 3;
+  uint64 used_bytes = 4;
+  string attached_workload_id = 5;
+}
+
+message SnapshotObserved {
+  string snapshot_id = 1;
+  string volume_id = 2;
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    STATE_CREATING = 1;
+    STATE_READY = 2;
+    STATE_DELETING = 3;
+    STATE_GONE = 4;
+  }
+  State state = 3;
+  uint64 space_used_bytes = 4;
+}
+
+message TaskProgress {
+  string task_id = 1;   // Nephos job id
+  string kind = 2;      // local_task.kind
+  TaskState state = 3;
+  double progress_pct = 4;
+  string step = 5;      // job_step name, e.g. "Copying thin layer"
+  string error = 6;
+  map<string, string> result = 7;  // e.g. backup file paths and sizes
+}
+
+message VirtualIpHolder {
+  string vip_id = 1;
+  string holder_nic_id = 2;  // empty = unheld (H-50)
+}
+
+message NodeHealth {
+  enum Health {
+    HEALTH_UNSPECIFIED = 0;
+    HEALTH_READY = 1;
+    HEALTH_UNREACHABLE = 2;  // set by the leader for a node that stopped answering
+    HEALTH_UPGRADING = 3;
+    HEALTH_JOINING = 4;
+  }
+  Health health = 1;
+  string strata_version = 2;
+  uint32 cpu_threads = 3;
+  uint64 ram_mib = 4;
+  uint64 ram_free_mib = 5;
+  google.protobuf.Timestamp cert_not_after = 6;
+  google.protobuf.Timestamp last_seen = 7;
+}
+
+message PoolUsage {
+  string pool_id = 1;
+  string name = 2;
+  uint64 size_bytes = 3;
+  uint64 used_bytes = 4;
+  double meta_used_pct = 5;
+}
+
+message ImageCacheChange {
+  string image_id = 1;
+  bool cached = 2;  // false = dropped because nothing uses it (D-70)
+  string sha256 = 3; // verified digest for peer selection, empty on eviction
+}
+
+message DeviceInventory {
+  repeated LocalDevice devices = 1;  // full list, replaces the previous one
+}
+
+message LocalDevice {
+  string pci_address = 1;
+  string vendor_id = 2;
+  string device_id = 3;
+  string description = 4;
+  string class = 5;
+  int32 iommu_group = 6;
+  string attached_workload_id = 7;
+}
+
+message OrderApplied {
+  uint64 order_seq = 1;
+  string order_id = 2;
+  Issuer issuer = 3;
+  ResourceRef resource = 4;
+}
+
+// Raised by Strata itself: pool over its thresholds (H-36), workload crashed
+// (H-48), MTU probe failed on join (D-45). Nephos turns them into alerts.
+message Alarm {
+  string kind = 1;  // pool_warn, pool_block, workload_crashed, mtu_mismatch
+  string resource_id = 2;
+  string message = 3;
+  bool cleared = 4;
+}

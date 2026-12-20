@@ -1,0 +1,289 @@
+// Strata API v1: types shared by every service.
+//
+// Strata reconciles local specifications without an external controller.
+// Resource creators assign UUIDv7 ids. Nephos is optional (D-113).
+//
+// Wire rules: proto3; never reuse a field number (mark removed ones
+// `reserved`); new fields are optional to read, so a node one version behind
+// still works during a rolling upgrade (H-8, H-39).
+syntax = "proto3";
+
+package strata.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "nephos.dev/strata/api/v1;stratav1";
+
+// Who sent an order (order_log.source). The newest order wins, whoever sent it (H-40).
+enum Issuer {
+  ISSUER_UNSPECIFIED = 0;
+  ISSUER_NEPHOS = 1;
+  ISSUER_STRATACTL = 2;
+}
+
+// Every order carries this header.
+message OrderMeta {
+  // Unique per order, made by the issuer (Nephos: the job id; stratactl: a new UUIDv7).
+  // A node that already applied this id answers ALREADY_APPLIED, so retries are safe.
+  string order_id = 1;
+  Issuer issuer = 2;
+  google.protobuf.Timestamp issued_at = 3;
+  // Raft term of the leader that issued or forwarded it. A node refuses an order
+  // from a lower term than the newest it has seen (fencing after a leader change).
+  uint64 leader_term = 4;
+  // Account that caused it, for Strata's own log only. Strata knows no users (H-9).
+  string actor = 5;
+}
+
+message ResourceRef {
+  string kind = 1;  // workload, volume, snapshot, vpc, image, task
+  string id = 2;
+}
+
+enum WorkloadKind {
+  WORKLOAD_KIND_UNSPECIFIED = 0;
+  WORKLOAD_KIND_ORB = 1;    // VM, Cloud Hypervisor (D-08, D-24)
+  WORKLOAD_KIND_SPARK = 2;  // microVM, Cloud Hypervisor, MVP 2 (D-53, D-112)
+  WORKLOAD_KIND_CUBE = 3;   // container, Podman, MVP 2 (D-09)
+}
+
+enum Power {
+  POWER_UNSPECIFIED = 0;
+  POWER_RUNNING = 1;
+  POWER_STOPPED = 2;
+}
+
+// Observed state (workload_observed.state). Nephos adds `unknown` itself when a
+// node stops answering (H-6); Strata never reports it.
+enum WorkloadState {
+  WORKLOAD_STATE_UNSPECIFIED = 0;
+  WORKLOAD_STATE_CREATING = 1;
+  WORKLOAD_STATE_RUNNING = 2;
+  WORKLOAD_STATE_STOPPED = 3;
+  WORKLOAD_STATE_FAILED = 4;
+  WORKLOAD_STATE_DELETING = 5;
+  WORKLOAD_STATE_GONE = 6;  // destroyed, disk included (H-11); sent once, then the row is dropped
+}
+
+// CPU and RAM a workload boots with, and how far it may grow live (D-50, H-46).
+message Resources {
+  uint32 vcpu = 1;
+  uint64 ram_mib = 2;
+  uint32 max_vcpu = 3;     // c_max = k * c
+  uint64 max_ram_mib = 4;  // r + r_hot = k * r (virtio-mem hotplug size)
+}
+
+// One disk, a thin volume in a local pool (H-21, H-31, D-51).
+message Disk {
+  string volume_id = 1;
+  string pool_id = 2;
+  uint64 size_bytes = 3;    // grows only (H-46)
+  string base_image_id = 4; // linked clone of this cached image; empty = blank or full clone
+  bool full_clone = 5;      // D-69
+  bool root = 6;
+  string device_name = 7;   // vda, vdb, ...
+  bool read_only = 8;
+  string mount_path = 9;    // Cubes only (MVP 2)
+}
+
+message Nic {
+  string nic_id = 1;
+  string vpc_id = 2;
+  string subnet_id = 3;
+  string mac = 4;
+  string ipv4 = 5;
+  uint32 prefix_len = 6;
+  repeated string security_group_ids = 7;
+  string public_ipv4 = 8;  // pseudo public IP, NATed 1:1 on this node (H-20)
+}
+
+// cloud-init seed for Orbs (D-13). Secrets arrive only as hashes (D-32, D-107).
+message CloudInit {
+  string hostname = 1;
+  string default_user = 2;
+  repeated string ssh_authorized_keys = 3;
+  string password_hash = 4;          // SHA-512 crypt of the console password; empty = SSH keys only (D-108)
+  repeated RecipeInstall recipes = 5; // D-29, D-91
+  string user_data = 6;              // extra user-data (D-52)
+}
+
+message RecipeInstall {
+  string recipe_id = 1;
+  string name = 2;
+  string version = 3;
+  string install_script = 4;  // rendered from the recipe file by Nephos
+}
+
+message PortMapping {
+  uint32 container_port = 1;
+  string protocol = 2;  // tcp, udp
+  bool publish = 3;
+}
+
+// The whole desired state of one workload on its home node (spec_workload).
+message WorkloadSpec {
+  string workload_id = 1;   // also the cgroup name (D-14)
+  string project_id = 2;    // empty in standalone, for labels only; Strata has no projects (H-9)
+  string name = 3;
+  WorkloadKind kind = 4;
+  Power desired_power = 5;
+  uint64 generation = 6;    // spec generation (H-40)
+  Resources resources = 7;
+  repeated Disk disks = 8;
+  Nic nic = 9;
+  string device_pci_address = 10;  // VFIO passthrough (H-47)
+  oneof runtime {
+    OrbRuntime orb = 20;
+    SparkRuntime spark = 21;
+    CubeRuntime cube = 22;
+  }
+}
+
+message OrbRuntime {
+  CloudInit cloud_init = 1;
+  string cpu_model = 2;  // "host" by default (D-42)
+}
+
+message SparkRuntime {
+  string kernel_image_id = 1;  // Spark-ready image (MVP 2)
+  repeated string ssh_authorized_keys = 2;
+  string command = 3;
+}
+
+message CubeRuntime {
+  string oci_image = 1;
+  repeated string command = 2;
+  repeated PortMapping ports = 3;
+  map<string, string> env = 4;
+  string restart_policy = 5;  // always, on-failure, never
+}
+
+// VPC config for one node. A node holds it only while it hosts one of the
+// VPC's workloads (H-24, spec_vpc).
+message VpcConfig {
+  string vpc_id = 1;
+  uint32 vni = 2;                // one VXLAN segment per VPC (D-40)
+  string cidr = 3;
+  uint64 generation = 4;
+  repeated SubnetConfig subnets = 5;
+  repeated Endpoint endpoints = 6;          // every workload in the VPC: FDB and neighbor entries (D-40)
+  repeated SecurityGroupConfig security_groups = 7;
+  repeated DnsName dns = 8;                 // automatic and user records (H-43)
+  repeated VirtualIpConfig virtual_ips = 9; // H-50
+  repeated PeerRoute peer_routes = 10;      // MVP 2 route leaking between VRFs (H-14)
+  bool nat = 11;
+  uint32 guest_mtu = 12;                    // 1450 or 1500 (D-41)
+  VpcTailscaleConfig tailscale = 13;        // MVP 2 (D-44, D-112): optional per-VPC subnet router
+}
+
+message SubnetConfig {
+  string subnet_id = 1;
+  string cidr = 2;
+  string gateway_ip = 3;   // same IP and MAC on every node (D-43)
+  string gateway_mac = 4;
+  reserved 5;  // was tunnel_mapped_cidr; real subnet CIDRs are advertised directly
+}
+
+message Endpoint {
+  string nic_id = 1;
+  string workload_id = 2;
+  string mac = 3;
+  string ipv4 = 4;
+  string node_id = 5;
+  string vtep_ip = 6;  // the node's underlay address
+}
+
+message SecurityGroupConfig {
+  string group_id = 1;
+  repeated SecurityRuleConfig rules = 2;
+  repeated string member_ips = 3;  // nftables set of the group's members (D-08)
+}
+
+message SecurityRuleConfig {
+  string rule_id = 1;
+  bool ingress = 2;
+  string protocol = 3;  // tcp, udp, icmp, any
+  uint32 port_from = 4;
+  uint32 port_to = 5;
+  string remote_cidr = 6;
+  string remote_group_id = 7;
+}
+
+message DnsName {
+  string name = 1;  // FQDN inside the VPC, e.g. web.default
+  string type = 2;  // A, AAAA, CNAME, TXT, SRV, PTR
+  string value = 3;
+  uint32 ttl = 4;
+}
+
+message VirtualIpConfig {
+  string vip_id = 1;
+  string address = 2;
+  repeated string allowed_nic_ids = 3;
+}
+
+message PeerRoute {
+  string peering_id = 1;
+  string peer_vpc_id = 2;
+  string peer_cidr = 3;
+  uint32 peer_vni = 4;
+}
+
+// Node-wide settings supplied by local root or Nephos (thin_pool thresholds, image library).
+message NodeConfig {
+  uint64 generation = 1;
+  repeated PoolThreshold pools = 2;  // H-36
+  string image_library_path = 3;     // NAS share (H-32)
+  string backup_folder = 4;          // D-92..D-94
+  uint64 backup_bandwidth_bps = 5;   // this node's share of the cluster cap (D-96)
+  repeated PublicIpPoolConfig ip_pools = 6;  // pools this node can answer ARP for (D-109)
+  TunnelConfig tunnel = 7;           // MVP 2, on the nodes chosen to run it (D-44)
+}
+
+message PoolThreshold {
+  string pool_id = 1;
+  uint32 warn_pct = 2;
+  uint32 block_pct = 3;
+}
+
+message PublicIpPoolConfig {
+  string pool_id = 1;
+  string subnet_cidr = 2;
+  string interface = 3;  // host interface on that LAN or VLAN
+}
+
+// MVP 2 (D-44, D-112): one cloudflared per cluster on two replica nodes;
+// only those nodes get this config. Tailscale is per VPC (VpcTailscaleConfig).
+message TunnelConfig {
+  reserved 1, 2, 5, 6;  // moved to VpcTailscaleConfig (per-VPC Tailscale)
+  bool cloudflare = 3;
+  bytes cloudflare_token_sealed = 4;
+  repeated IngressRule cloudflare_ingress = 7;  // published hostnames (M2.4, M2.5)
+}
+
+// MVP 2 (D-44, D-112): per-VPC Tailscale subnet router, run on nodes hosting the VPC.
+message VpcTailscaleConfig {
+  bool enabled = 1;
+  bytes auth_key_sealed = 2;            // sealed like every cluster secret
+  string machine_name = 3;              // replicas show up as <name>-1, <name>-2 (M2.3)
+  repeated string advertised_cidrs = 4; // real subnet CIDRs advertised directly
+}
+
+// One published hostname: cloudflared forwards it to a workload's port.
+message IngressRule {
+  string hostname_id = 1;
+  string hostname = 2;    // grafana-lab.example.com
+  string workload_id = 3;
+  string target = 4;      // the workload's private IP:port, reached through its VPC
+  string protocol = 5;    // http, https
+  bool access = 6;        // Cloudflare Access sign-in in front
+}
+
+enum TaskState {
+  TASK_STATE_UNSPECIFIED = 0;
+  TASK_STATE_QUEUED = 1;
+  TASK_STATE_RUNNING = 2;
+  TASK_STATE_SUCCEEDED = 3;
+  TASK_STATE_FAILED = 4;
+  TASK_STATE_CANCELLED = 5;
+}

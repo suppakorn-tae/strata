@@ -1,0 +1,82 @@
+// ConsoleService: the serial console (H-38) and, in MVP 2, Cube logs and
+// Spark output. Nephos calls the leader, which proxies to the workload's
+// node; stratactl calls its own node over the Unix socket.
+syntax = "proto3";
+
+package strata.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "nephos.dev/strata/api/v1;stratav1";
+
+service ConsoleService {
+  // Bidirectional. The first client frame must be `open`. Strata reads the
+  // 16550A serial port Cloud Hypervisor routes to a Unix socket
+  // (runtime_unit.serial_socket). Several readers may attach; one writer at a
+  // time (a second writer gets read-only and a notice).
+  rpc Attach(stream ConsoleClientFrame) returns (stream ConsoleServerFrame);
+
+  // Container logs (Podman) or a Spark's command output; follow streams new
+  // lines until the client cancels.
+  rpc Logs(LogsRequest) returns (stream LogLine);
+}
+
+message ConsoleClientFrame {
+  oneof frame {
+    ConsoleOpen open = 1;
+    bytes input = 2;          // raw bytes typed by the user
+    ConsoleResize resize = 3;
+    bool send_break = 4;      // serial BREAK
+    bool ctrl_alt_del = 5;    // C19 "Send Ctrl+Alt+Del"
+  }
+}
+
+message ConsoleOpen {
+  string node_id = 1;
+  string workload_id = 2;
+  bool read_only = 3;       // viewers, and the Creating page (C11)
+  uint32 replay_bytes = 4;  // send this much recent output first (ring buffer)
+  string session_label = 5; // shown to other attached readers, e.g. "tae via dashboard"
+}
+
+message ConsoleResize {
+  uint32 cols = 1;
+  uint32 rows = 2;
+}
+
+message ConsoleServerFrame {
+  oneof frame {
+    bytes output = 1;
+    ConsoleStatus status = 2;
+  }
+}
+
+message ConsoleStatus {
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    STATE_CONNECTED = 1;
+    STATE_READ_ONLY = 2;
+    STATE_WORKLOAD_STOPPED = 3;
+    STATE_NODE_UNREACHABLE = 4;
+  }
+  State state = 1;
+  string message = 2;
+}
+
+message LogsRequest {
+  string node_id = 1;
+  string workload_id = 2;
+  google.protobuf.Timestamp since = 3;
+  google.protobuf.Timestamp until = 4;
+  uint32 tail = 5;
+  bool follow = 6;
+  string filter = 7;  // substring
+}
+
+message LogLine {
+  google.protobuf.Timestamp ts = 1;
+  string stream = 2;  // stdout, stderr
+  string text = 3;
+  bool exited = 4;    // Spark command finished
+  int32 exit_code = 5;
+}

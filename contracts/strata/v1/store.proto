@@ -1,0 +1,63 @@
+// StoreService: Nephos's SQLite written through Strata's Raft log (D-61).
+//
+// Only the local Nephos on the leader's node calls it (Unix socket or
+// loopback mTLS). A write is one SQLite changeset, tagged owner "nephos".
+// The leader appends it to the shared log; once a majority of control nodes
+// has it on disk it is committed, and Strata on every control node applies
+// it to its own copy of nephos.db, updating store_applied in the same
+// transaction (strata-cluster.sql, schema.sql). Reads stay local.
+syntax = "proto3";
+
+package strata.v1;
+
+option go_package = "nephos.dev/strata/api/v1;stratav1";
+
+service StoreService {
+  // Commit one changeset. Returns after commit AND after the leader's own
+  // copy has applied it, so Nephos reads its own write. Default deadline 5 s.
+  //   FAILED_PRECONDITION  leader_term is not the current term (fenced; NOT_LEADER)
+  //   UNAVAILABLE          no quorum: the cluster is read-only (H-2, D-97)
+  //   INVALID_ARGUMENT     base_applied_index was omitted
+  //   ABORTED              base_applied_index check failed; re-read and rebuild
+  // Compare and append under one serialization boundary. An earlier Nephos
+  // proposal must be resolved and applied before the next base check.
+  rpc Propose(ProposeRequest) returns (ProposeResponse);
+
+  // Where the log and this node's copy stand.
+  rpc GetState(GetStateRequest) returns (StoreState);
+
+  // Block until this node's copy has applied index min_index (a new leader's
+  // Nephos calls it before serving, so it never reads stale data).
+  rpc WaitApplied(WaitAppliedRequest) returns (StoreState);
+}
+
+message ProposeRequest {
+  uint64 leader_term = 1;   // from ClusterService.WatchLeadership
+  bytes changeset = 2;      // sqlite3session changeset of one Nephos transaction
+  string request_id = 3;    // dedup: the same id within 10 minutes is not appended twice
+  // Required for Propose. Exact Nephos applied index used to capture the
+  // changeset on a private copy. Explicit zero represents the initial state.
+  optional uint64 base_applied_index = 4;
+}
+
+message ProposeResponse {
+  uint64 log_index = 1;
+  uint64 term = 2;
+}
+
+message GetStateRequest {}
+
+message StoreState {
+  uint64 commit_index = 1;
+  uint64 nephos_applied_index = 2;   // store_applied in nephos.db
+  uint64 strata_applied_index = 3;   // sm_applied in raft.db
+  uint64 nephos_snapshot_index = 4;  // raft_snapshot owner nephos
+  uint64 strata_snapshot_index = 5;
+  uint64 purged_index = 6;           // compacted up to here (raft_purged)
+  uint64 term = 7;
+}
+
+message WaitAppliedRequest {
+  uint64 min_index = 1;
+  uint32 timeout_ms = 2;  // DEADLINE_EXCEEDED after this
+}

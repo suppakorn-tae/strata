@@ -1,0 +1,44 @@
+// MetricsService: CPU, RAM and disk per workload and per node, about every
+// 10 s, from cgroup v2 (H-41, D-14). No agent, no metrics database.
+//
+// Each node buffers samples in metric_buffer and pushes them to the leader
+// (PeerService.PushMetrics). The leader streams them to Nephos here. Nephos
+// acks what it stored; the ack travels back to the node, which then drops
+// those rows. A full buffer drops the oldest first.
+syntax = "proto3";
+
+package strata.v1;
+
+option go_package = "nephos.dev/strata/api/v1;stratav1";
+
+service MetricsService {
+  rpc Report(stream MetricAck) returns (stream MetricBatch);
+}
+
+message MetricBatch {
+  string node_id = 1;
+  uint64 batch_seq = 2;          // per node
+  repeated Sample samples = 3;
+}
+
+message Sample {
+  enum TargetKind {
+    TARGET_KIND_UNSPECIFIED = 0;
+    TARGET_KIND_NODE = 1;
+    TARGET_KIND_WORKLOAD = 2;
+    TARGET_KIND_POOL = 3;
+  }
+  TargetKind target_kind = 1;
+  string target_id = 2;
+  // Same names as metric_buffer and metric_series: cpu, memory, disk,
+  // cpu_steal, disk_read_bytes, disk_write_bytes, disk_read_ops,
+  // disk_write_ops, net_rx_bytes, net_tx_bytes and uptime.
+  string metric = 3;
+  int64 ts_ms = 4;               // Unix ms, UTC
+  double value = 5;
+  map<string, string> labels = 6;  // device=vda, interface=eth0
+}
+
+message MetricAck {
+  map<string, uint64> acked_batch_seq = 1;  // per node
+}
