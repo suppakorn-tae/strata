@@ -13,16 +13,16 @@ For review requests, skip task selection and implementation setup. Start with th
 
 ## Pick one task
 
-1. Read [the roadmap](docs/mvp1/README.md), [CONTRIBUTING.md](CONTRIBUTING.md), [CODING_STANDARD.md](CODING_STANDARD.md) and [CI.md](CI.md). Check branch and local changes. Preserve unrelated edits.
+1. Read [the roadmap](docs/mvp1/README.md), [CONTRIBUTING.md](CONTRIBUTING.md), [CODING_STANDARD.md](docs/CODING_STANDARD.md) and [CI.md](docs/CI.md). Check branch and local changes. Preserve unrelated edits.
 2. Use the requested task ID if provided. Otherwise check `gh issue list --assignee @me` for an existing assignment and inspect its latest handoff and PR. Resume only work belonging to this agent. When sharing a login, check the claim comment and branch.
-3. For fresh work run `python3 docs/mvp1/next.py`. It uses GitHub CLI authentication to read both issue lists and prints one unassigned task in this repository. Check the linked issue again before claiming. If authorized, assign yourself and record your branch. For a task already identified, run `python3 docs/mvp1/next.py --show ID` and verify its prerequisites.
-4. Without GitHub access, `--offline` only previews the initial plan. Do not infer current availability or claim a task from a preview. If no issues are published, the maintainer can initialize the Project from nephos-platform/docs/mvp1/tools. Do not publish issues, push, merge or release without authorization.
+3. For fresh work run `python3 tools/mvp1/next.py`. It uses GitHub CLI authentication to read both issue lists and prints one unassigned task in this repository. Check the linked issue again before claiming. If authorized, assign yourself and record your branch. For a task already identified, run `python3 tools/mvp1/next.py --show ID` and verify its prerequisites.
+4. Without GitHub access, `--offline` only previews the initial plan. Do not infer current availability or claim a task from a preview. If no issues are published, the maintainer can initialize the Project from nephos-platform/tools/mvp1. Do not publish issues, push, merge or release without authorization.
 
 If the environment provides GitHub tools instead of gh, read the same issue list through those tools. Match the task ID in brackets. Check open assignments, the blocked label and completed prerequisites across both repositories. Use the local issue brief for context. Do not infer that missing issues are complete.
 
 ## Work and handoff
 
-- Use one task per branch, named `mvp1/ID-short-topic`. A package is context. Implement only the selected task and its focused tests. Use the repository contracts as authoritative. Consult [the architecture](docs/mvp1/architecture.pdf) for behavior.
+- Use one task per branch, named `mvp1/ID-short-topic`. A package is context. Implement only the selected task and its focused tests. Use the repository contracts as authoritative. Use the [architecture index](docs/design/README.md) to read the relevant lines of `docs/design/architecture.tex`. Open the PDF for diagrams.
 - Check required IDs, including the other repository. If a dependency reopens or an input is unavailable, record the reason, required decision and exact unblock test. Use the blocked label when authorized. Avoid speculative implementations. Pick another ready task if the request permits.
 - Parallel work is optional. Use separate worktrees and `--count 2` for independent suggestions. Coordinate edits to lockfiles, shared routers, schemas and generated contracts. Serialize live checks when using the same lab. Never use production data.
 - Run focused tests and `ci/check` from the repository root. Report actual commands, failures and unverified cases. Mocks cannot substitute for live acceptance. Never expose credentials in logs or issue notes.
@@ -31,6 +31,6 @@ If the environment provides GitHub tools instead of gh, read the same issue list
 
 ## Strata
 
-Read the relevant RPC in contracts/strata/v1 and storage constraints in database/strata-node.sql and database/strata-cluster.sql. Keep standalone operation and stratactl in scope. Follow CI.md for descriptor compatibility. Never invent a release tag.
+Read the relevant RPC in contracts/strata/v1 and storage constraints in database/strata-node.sql and database/strata-cluster.sql. Keep standalone operation and stratactl in scope. Follow docs/CI.md for descriptor compatibility. Never invent a release tag.
 
 `feat(daemon): validate node configuration before binding`

@@ -1,6 +1,6 @@
 # MVP 1 · strata
 
-Run `python3 docs/mvp1/next.py` from the repository root to read one available issue. [Agent instructions](../../AGENTS.md) · [Architecture](architecture.pdf)
+Run `python3 tools/mvp1/next.py` from the repository root to read one available issue. [Agent instructions](../../AGENTS.md) · [Architecture](../design/README.md)
 
 Milestone | Focus | Tasks here
 ---|---|---:

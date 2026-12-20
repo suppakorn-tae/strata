@@ -1,0 +1,1759 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2cm,top=2.35cm,bottom=1.9cm,headheight=14pt,headsep=5mm]{geometry}
+\usepackage{graphicx}
+\usepackage{fancyhdr}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{xltabular}
+\usepackage[table]{xcolor}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{needspace}
+\usepackage{tikz}
+\usetikzlibrary{positioning,fit,arrows.meta,backgrounds,decorations.pathreplacing,calc}
+\definecolor{strB}{HTML}{2F5D9E}\definecolor{strF}{HTML}{EAF1FB}
+\definecolor{nepB}{HTML}{B5651D}\definecolor{nepF}{HTML}{FDF0E2}
+\definecolor{extB}{HTML}{8A8F98}\definecolor{extF}{HTML}{F3F4F6}
+\definecolor{stB}{HTML}{2E7D6B}\definecolor{stF}{HTML}{E8F5F1}
+\definecolor{inkA}{HTML}{3A3F47}\definecolor{ordC}{HTML}{C0701F}\definecolor{raftC}{HTML}{2F5D9E}
+\tikzset{
+  every picture/.append style={font=\sffamily\small},
+  box/.style={draw,rounded corners=3pt,align=center,minimum height=10mm,inner sep=3pt,line width=.7pt,text=inkA},
+  dec/.style={box,draw=strB,fill=strF},
+  prop/.style={box,dashed,draw=extB,fill=white,dash pattern=on 3pt off 2pt},
+  nep/.style={box,draw=nepB,fill=nepF},
+  ext/.style={box,draw=extB,fill=extF},
+  grp/.style={draw=black!22,rounded corners=6pt,inner sep=5pt,line width=.6pt},
+  glab/.style={font=\sffamily\footnotesize\bfseries,text=black!55,minimum height=0pt,minimum width=0pt},
+  arw/.style={-{Latex[length=2.3mm,width=1.7mm]},line width=.75pt,draw=inkA!85,rounded corners=3pt},
+  parw/.style={arw,draw=extB,dash pattern=on 3pt off 2pt},
+  lbl/.style={font=\sffamily\footnotesize,text=inkA!85,fill=white,inner sep=1.5pt,align=center,minimum height=0pt,minimum width=0pt},
+  st/.style={box,draw=stB,fill=stF,rounded corners=5mm,minimum width=28mm,minimum height=10mm,inner xsep=3.5mm},
+  pst/.style={st,draw=extB,fill=white,dash pattern=on 3pt off 2pt},
+  start/.style={circle,fill=inkA,inner sep=0pt,minimum size=2.6mm},
+  sub/.style={font=\sffamily\footnotesize},
+}
+% --- paging: every figure and heading-attached table is measured; heights go to the aux file
+\makeatletter
+\newcounter{kblk}
+\newsavebox\kb@box
+\newcommand\kbset[2]{\expandafter\gdef\csname kb@h@#1\endcsname{#2}}
+\newcommand\kbheight[1]{\ifcsname kb@h@#1\endcsname\csname kb@h@#1\endcsname\else 0pt\fi}
+% before a heading: keep heading + the next measured block together
+\newcommand\keepblk[1]{\par\Needspace*{\dimexpr #1+\kbheight{\the\numexpr\value{kblk}+1\relax}\relax}}
+% before a heading: keep heading + five lines of text together
+\newcommand\keeptxt[1]{\par\Needspace*{\dimexpr #1+5\baselineskip\relax}}
+\newif\ifkb@pending
+\newcommand\kb@chkpending{\kb@pendingfalse\ifx\@deferlist\@empty\else\kb@pendingtrue\fi\ifx\@currlist\@empty\else\kb@pendingtrue\fi}
+\newcommand\kb@inline{\par\medskip\noindent\usebox\kb@box\par\medskip}
+\newcommand\kb@out[1]{%
+  \stepcounter{kblk}%
+  \dimen@=\ht\kb@box \advance\dimen@\dp\kb@box \advance\dimen@ 2\medskipamount \advance\dimen@\parskip
+  \immediate\write\@auxout{\string\kbset{\thekblk}{\the\dimen@}}%
+  \kb@chkpending
+  \edef\kb@m{#1}\def\kb@a{a}\def\kb@k{k}%
+  \ifx\kb@m\kb@a \ifkb@pending\PackageWarning{kb}{Figure order risk at block \thekblk}\fi\kb@inline
+  \else\ifx\kb@m\kb@k \kb@inline
+  \else
+    \ifkb@pending \kb@float
+    \else
+      \ifdim\pagegoal=\maxdimen \kb@inline
+      \else\ifdim\dimexpr\pagegoal-\pagetotal\relax<\dimen@ \kb@float \else \kb@inline \fi\fi
+    \fi
+  \fi\fi}
+\newcommand\kb@float{\PackageInfo{kb}{block \thekblk\space floats}\begin{figure}[tp]\centering\usebox\kb@box\end{figure}}
+\newenvironment{figbox}[1][f]{\def\kb@mode{#1}\par\begin{lrbox}{\kb@box}\begin{minipage}{\textwidth}\centering}{\end{minipage}\end{lrbox}\kb@out{\kb@mode}}
+\newenvironment{keepblock}{\par\begin{lrbox}{\kb@box}\begin{minipage}{\textwidth}}{\end{minipage}\end{lrbox}\kb@out{k}}
+\makeatother
+\renewcommand{\topfraction}{.95}\renewcommand{\textfraction}{.05}\renewcommand{\floatpagefraction}{.75}
+\setcounter{topnumber}{2}\setlength{\floatsep}{10pt plus 2pt}\setlength{\textfloatsep}{12pt plus 3pt minus 2pt}
+\clubpenalty=10000 \widowpenalty=10000 \displaywidowpenalty=10000 \brokenpenalty=10000
+\newcommand{\full}{\tikz[baseline=-0.6ex]\fill[black!75] (0,0) circle (1.25mm);}
+\newcommand{\cpart}{\tikz[baseline=-0.6ex]{\fill[black!75] (0,1.25mm) arc (90:270:1.25mm) -- cycle; \draw[black!75,line width=.5pt] (0,0) circle (1.25mm);}}
+\newcommand{\none}{\tikz[baseline=-0.6ex]\draw[black!75,line width=.5pt] (0,0) circle (1.25mm);}
+\newcommand{\pdec}{\tikz[baseline=-0.6ex]\filldraw[fill=blue!35,draw=black!70,line width=.5pt] (0,0) circle (1.25mm);}
+\newcounter{fig}
+\newcommand{\figcap}[1]{\refstepcounter{fig}\par\vspace{1mm}{\small\textbf{Figure~\thefig.} #1}\par\medskip}
+\usepackage[explicit]{titlesec}
+\colorlet{accent}{black!75}
+\titleformat{\section}{\Large\bfseries\color{accent}}{}{0pt}{\colorbox{accent}{\color{white}\,\thesection\,}\enspace #1}[{\color{accent}\titlerule[0.8pt]}]
+\titleformat{name=\section,numberless}{\Large\bfseries\color{accent}}{}{0pt}{#1}[{\color{accent}\titlerule[0.8pt]}]
+\titleformat{\subsection}{\large\bfseries\color{accent}}{\thesubsection}{0.8em}{#1}
+\titlespacing*{\section}{0pt}{16pt}{8pt}
+\titlespacing*{\subsection}{0pt}{12pt}{4pt}
+% A section starts a new page only when the current page is already about half full.
+\newcommand{\sect}[2]{\Needspace*{.5\textheight}\colorlet{accent}{#1}\section{#2}}
+\usepackage{xurl}
+\usepackage[hidelinks]{hyperref}
+\hypersetup{pdftitle={Nephos × Strata},pdfsubject={Strata, the node engine, and Nephos, the control plane},pdfauthor={Suppakorn Krabtong (Tae)}}
+% header: both marks and the doc name on the left, current section on the right
+\pagestyle{fancy}\fancyhf{}
+\renewcommand{\headrulewidth}{0.4pt}\renewcommand{\headrule}{{\color{black!18}\hrule height\headrulewidth width\headwidth}}
+\fancyhead[L]{\raisebox{-0.9mm}{\includegraphics[height=3.6mm]{logo/nephos-mark}}\hspace{1.2mm}\raisebox{-0.9mm}{\includegraphics[height=3.6mm]{logo/strata-mark}}\hspace{2mm}{\sffamily\footnotesize\color{black!60}Nephos $\times$ Strata}}
+\fancyhead[R]{{\sffamily\footnotesize\color{black!60}\nouppercase{\leftmark}}}
+\fancyfoot[C]{\thepage}
+\renewcommand{\sectionmark}[1]{\markboth{\ifnum\value{section}>0 \thesection\quad\fi #1}{}}
+
+\setlist{nosep,leftmargin=1.2em}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt}
+\renewcommand{\arraystretch}{1.18}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\est}{\emph{(est.)}}
+
+\title{\textbf{Nephos $\times$ Strata}\\[3pt]\large Strata, the node engine, and Nephos, the control plane}
+\author{Suppakorn Krabtong (Tae)}
+\date{18 December 2026}
+
+\begin{document}
+\thispagestyle{plain}
+\begin{center}
+\includegraphics[height=9mm]{logo/nephos-logo}\hspace{16mm}\includegraphics[height=9mm]{logo/strata-logo}\par
+\vspace{7mm}
+{\LARGE\bfseries Nephos $\times$ Strata\par}
+\vspace{4pt}
+{\large Strata, the node engine, and Nephos, the control plane\par}
+\vspace{10pt}
+{\large Suppakorn Krabtong (Tae)\quad$\cdot$\quad 18 December 2026\par}
+\vspace{2pt}
+\end{center}
+\begin{center}\small
+Final version, based on the design calls of 15 to 18 Dec 2026 and the decision log\\
+(\code{hardening-decisions.md}, decisions 1--50). Citations [$n$] point to the References.
+\end{center}
+
+\section*{At a glance}
+\begin{tabularx}{\textwidth}{@{}>{\bfseries}p{20mm}Y@{}}
+Strata & A standalone infrastructure orchestrator. Root manages workloads, networks and storage with \code{stratactl}, even if Nephos has never been installed. Strata also forms the cluster: Raft, quorum, the leader and the virtual IP (D-54). It knows nothing about users. \\
+Nephos & The optional cloud layer on top of the Strata cluster: users, projects, VPCs, quotas, placement, monitoring and the dashboard. Nephos has no clustering of its own (D-54). It runs on the node that leads the Strata cluster and moves when the leadership moves (D-55). \\
+\end{tabularx}
+
+\textbf{The names.} \emph{Nephos} comes from the Greek \emph{n\'ephos}, ``cloud'', because it is the cloud layer people use. \emph{Strata} is Latin, the plural of \emph{stratum}, ``layer'', because it is the engine layer underneath, on every node. The crate name \code{strata} is already taken on crates.io, so Strata's daemon is published as \code{stratad}, and Strata stays the product name (D-101).
+\begin{figbox}
+\begin{tikzpicture}[x=1mm,y=1mm,every node/.append style={minimum height=9mm}]
+  \node[nep,minimum width=158mm] (nep) at (0,26) {\textbf{Nephos} \quad Rust, axum \;$\cdot$\; SQLite \;$\cdot$\; metrics history \;$\cdot$\; dashboard \;$\cdot$\; runs on Strata's leader node};
+  \node[dec,minimum width=158mm] (str) at (0,14) {\textbf{Strata} \quad Rust, tokio \;$\cdot$\; local spec on disk \;$\cdot$\; reconcile loop \;$\cdot$\; Raft, quorum, virtual IP \;$\cdot$\; \code{stratactl}};
+  \node[dec,minimum width=51mm] (ch) at (-53.5,2) {Cloud Hypervisor\\[-1pt]{\scriptsize Orbs (VMs); Sparks in MVP 2}};
+  \node[dec,minimum width=51mm] (pod) at (0,2) {Podman\\[-1pt]{\scriptsize Cubes (containers) in MVP 2}};
+  \node[dec,minimum width=51mm] (nft) at (53.5,2) {nftables + VXLAN\\[-1pt]{\scriptsize VPCs, security groups, NAT}};
+  \node[ext,minimum width=158mm] (os) at (0,-10) {\textbf{Debian 13 kernel} \quad KVM \;$\cdot$\; VFIO \;$\cdot$\; cgroups v2 \;$\cdot$\; LVM thin};
+\end{tikzpicture}
+\figcap{The managed stack, top to bottom. Strata forms the cluster, and Nephos runs on top of it on the leader's node (D-54, D-55).\label{fig:stack}}
+\end{figbox}
+
+{\small
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{24mm}Y>{\raggedright\arraybackslash}p{24mm}@{}}
+\toprule
+Area & Key decision & IDs \\
+\midrule
+Roles & Nephos gives the orders and owns the business logic; Strata runs its own node and follows the newest order & H-7, H-9, H-40 \\
+Recovery & after a power loss, each node reconciles from its local spec and carries on as before & H-1, H-10 \\
+Failover & no VM failover; a dead node's VMs show as \emph{unknown} & H-5, H-6 \\
+Cluster & Strata runs Raft, quorum and the virtual IP, with 3 control nodes by default (configurable). The admin's choice of control nodes is a preference. With quorum, Strata can promote a healthy stand-in after the configured wait (5 minutes by default). Nephos runs on the leader's node, and every control node keeps a copy of its database through Strata's Raft log & D-54--D-57, D-59--D-61 \\
+Trust & Strata runs the cluster CA; a node joins with a one-time token and gets a 2-month certificate, which is revoked when the node is removed & H-26, H-27 \\
+Networking & one VXLAN segment per VPC, without EVPN; reserved ranges; a default VPC; virtual IPs that can move & D-40, H-13, H-16, H-50 \\
+Storage & local LVM thin pools; linked clones; backups off by default; an optional NAS & H-21, H-31, H-32, H-36 \\
+Placement & overcommit CPU 1.5 times and disk 2 times, with RAM as a hard limit; the node with the most free RAM wins & H-28, H-29, H-34 \\
+Sizes & the N1 series (\code{n1.small}, \code{n1.medium}, \code{n1.large}) or a custom size & H-45 \\
+Operations & built-in charts (7 days at full detail, 1 year hourly), an audit log and dashboard alerts & H-41, H-44, H-48 \\
+\bottomrule
+\end{tabularx}}
+
+\textbf{How to read this document.} Sections 1--12 describe the design. Section~\ref{sec:register} lists every decision, and Section~\ref{sec:open} keeps everything that is \emph{not} decided separate: proposed items, open questions and my assumptions. \emph{H-$n$} is decision $n$ in the 17 Dec log, and \emph{D-$nn$} is a decision from the 15--18 Dec calls. Where the two disagree, the log wins.
+
+\begin{center}
+\begin{tikzpicture}[x=1mm,y=1mm,every node/.style={font=\sffamily\footnotesize,text=inkA}]
+\node[dec,minimum width=14mm,minimum height=6mm] (a) at (0,0) {};
+\node[right=1.5mm of a,anchor=west] (at) {decided};
+\node[prop,minimum width=14mm,minimum height=6mm,right=7mm of at] (b) {};
+\node[right=1.5mm of b,anchor=west] (bt) {proposed or assumed (Section~\ref{sec:open})};
+\node[nep,minimum width=10mm,minimum height=6mm,right=7mm of bt] (c) {};
+\node[right=1.5mm of c,anchor=west] (ct) {Nephos};
+\node[ext,minimum width=10mm,minimum height=6mm,right=7mm of ct] (e) {};
+\node[right=1.5mm of e,anchor=west] {outside};
+\end{tikzpicture}
+\end{center}
+
+% =====================================================================
+\keeptxt{50pt}
+\sect{black!70}{Overview}\label{sec:overview}\nobreak
+
+\textbf{A cloud in your home lab.} Clouds run on racks of identical hardware, while a home lab has a few small, mixed machines. The goal is still the same experience: you sign in, pick a VM, microVM or container, and it runs inside your projects, VPCs and quotas.
+
+\textbf{Plan.} Today's Nephos, with a Proxmox backend and a first draft about 90--95\,\% done, stays on Proxmox until about the end of April 2027. Then Tae wipes Proxmox and installs Nephos v1 with Strata; nothing on Proxmox carries over. The Proxmox line continues as \textbf{Nephos PVE} (D-02).
+
+\textbf{Phases} (D-53, D-62, D-64, D-106, D-112). \textbf{MVP 1} is everything in this design except VPC peering, the tunnel add-on (Tailscale and Cloudflare Tunnel), microVMs (Sparks), containers (Cubes), IAM accounts inside a project, API tokens and the Nephos CLI. It includes \code{stratactl}, the node admin tool. Once MVP 1 is done, Tae starts using Nephos for real. \textbf{MVP 2} adds VPC peering and, in this order, Tailscale, Cloudflare Tunnel, Sparks and Cubes, and \textbf{MVP 3} adds IAM accounts per project, API tokens and the Nephos CLI.
+
+\textbf{Goals.}
+\begin{itemize}
+  \item Own the API, and build only on ``dumb'' blocks that do what they are told: Cloud Hypervisor, Podman, nftables and LVM (D-03).
+  \item Resilience rather than an SLA: the home lab survives power cuts, a dead node and a dead Nephos (H-1, H-2, H-3, H-7).
+  \item A one-node cluster works, and three nodes give real fault tolerance (D-05).
+  \item A smaller footprint than a Proxmox node, on plain Debian 13 (D-04).
+  \item One engine for VMs, microVMs and containers.
+\end{itemize}
+
+\textbf{Non-goals.} Large clusters; Ceph or other shared storage over a single home network link (D-10, H-21); VM failover (H-5); host monitoring beyond what placement and alerts need.
+
+\textbf{Principles.}
+\begin{itemize}
+  \item \textbf{Borg/Nitro split} (H-9). When enabled, Nephos gives the orders and manages the business logic. Strata knows nothing about the business, but it manages its own node well. This mirrors Borg's master and Borglets \cite{borg}, and AWS Nitro, which moves virtualization work to dedicated components so the host stays simple \cite{nitro}.
+  \item \textbf{Spec and status} (H-25). Nephos holds the desired state, Strata reports the observed state, and a reconcile loop closes the gap.
+  \item \textbf{Idempotent recovery} (H-1). Every step can run again with the same result, so a power loss is just a restart.
+\end{itemize}
+
+% =====================================================================
+\keeptxt{50pt}
+\sect{magenta!55!black}{Comparison with existing platforms}\label{sec:compare}\nobreak
+
+How Nephos v1 compares with what Tae could run today. I checked the facts on 16--17 Dec 2026. Nephos v1 is still a design; nothing is built yet.
+
+\begin{center}
+\small
+\renewcommand{\arraystretch}{1.5}
+\setlength{\tabcolsep}{1.6pt}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{24.0mm}*{6}{>{\centering\arraybackslash}p{19.2mm}}>{\columncolor{blue!5}[\tabcolsep][0pt]\centering\arraybackslash}p{18.6mm}@{}}
+\toprule
+ & \shortstack{\footnotesize \textbf{Proxmox}\\\textbf{VE}\\{\scriptsize 9.3}} & \shortstack{\footnotesize \textbf{Proxmox +}\\\textbf{PVE\,Panel}\\{\scriptsize MIT panel}} & \shortstack{\footnotesize \textbf{Incus}\\\phantom{X}\\{\scriptsize 7.x}} & \shortstack{\footnotesize \textbf{Open-}\\\textbf{Nebula}\\{\scriptsize 7.4 CE}} & \shortstack{\footnotesize \textbf{RKE2}\\\phantom{X}\\{\scriptsize + KubeVirt}} & \shortstack{\footnotesize \textbf{k3s}\\\phantom{X}\\{\scriptsize + KubeVirt}} & \shortstack{\footnotesize \textbf{Nephos v1}\\\textbf{+ Strata}\\{\scriptsize design}} \\
+\midrule
+VMs                         & \full & \full & \full & \full & \cpart$^a$ & \cpart$^a$ & \pdec \\
+Containers                  & \full & \full & \full & \full & \full & \full & \pdec \\
+MicroVMs                    & \none & \none & \none & \none & \cpart$^b$ & \cpart$^b$ & \pdec \\
+Self-service projects       & \cpart$^c$ & \full & \full & \full & \cpart$^d$ & \cpart$^d$ & \pdec \\
+Quotas per project          & \none$^e$ & \full & \full & \full & \full & \full & \pdec \\
+OIDC sign-in                & \full & \full & \cpart$^f$ & \cpart$^g$ & \full & \full & \pdec \\
+GPU / PCIe passthrough      & \full & \cpart$^h$ & \full & \full & \full & \full & \pdec \\
+VPCs with peering           & \none & \none & \cpart$^i$ & \cpart$^i$ & \none & \none & \pdec \\
+HA on 3 small nodes         & \full & \full & \cpart$^j$ & \cpart$^k$ & \full & \full & \pdec \\
+API you design              & \none & \none & \none & \none & \cpart$^l$ & \cpart$^l$ & \pdec \\
+\midrule
+{\footnotesize RAM, control node} & {\scriptsize 2\,GB rec., 1\,GB min.} & {\scriptsize same + panel} & {\scriptsize not published} & {\scriptsize 16\,GiB} & {\scriptsize 4\,GB (8 rec.)} & {\scriptsize 2\,GB} & {\scriptsize a few hundred MB$^n$} \\
+{\footnotesize License}     & {\scriptsize AGPLv3} & {\scriptsize AGPLv3 + MIT} & {\scriptsize Apache 2.0} & {\scriptsize Apache 2.0} & {\scriptsize Apache 2.0} & {\scriptsize Apache 2.0} & {\scriptsize Tae's own} \\
+{\footnotesize Effort to run$^m$} & {\scriptsize low} & {\scriptsize low} & {\scriptsize low} & {\scriptsize high} & {\scriptsize high} & {\scriptsize medium} & {\scriptsize very high: build it} \\
+\bottomrule
+\end{tabular}
+
+\vspace{2mm}
+{\footnotesize \full\ yes \quad \cpart\ partly \quad \none\ no \qquad Nephos v1: \pdec\ decided, not built}
+\end{center}
+
+{\scriptsize
+$^a$ VMs need the KubeVirt add-on \cite{kubevirt}. \;
+$^b$ Only through an add-on runtime such as Kata Containers. \;
+$^c$ Pools and permissions, but no self-service portal. \;
+$^d$ Namespaces and RBAC, but no tenant portal. \;
+$^e$ Not built in; a feature request is open \cite{pvequota}. \;
+$^f$ OIDC signs users in, but every OIDC user gets full access unless OpenFGA is added \cite{incusauth}. \;
+$^g$ LDAP, AD and SAML are listed; OIDC is not \cite{one}. \;
+$^h$ Set up in Proxmox, not in the panel \cite{pvepanel}. \;
+$^i$ Project networks exist, but not cloud-style VPCs with peering and reserved ranges. \;
+$^j$ Clustered database (Cowsql) \cite{incusdb}; moving instances off a dead node needs shared storage. \;
+$^k$ Front-end HA through Raft, but each front-end needs 16\,GiB of RAM \cite{one}. \;
+$^l$ Custom resources and operators let you add your own API on top. \;
+$^m$ My estimate for a 3-node home lab. \;
+$^n$ Budget, not yet measured (D-72, D-102). \;
+RAM figures: \cite{pvereq,rke2,k3s,one}.
+\par}
+
+\textbf{Takeaways.}
+\begin{itemize}
+  \item \textbf{Already covered:} Proxmox + PVE Panel gives self-service, quotas and OIDC on a mature base; Incus gives projects and limits in one small daemon.
+  \item \textbf{Where Nephos v1 differs:} cloud-style VPCs (reserved ranges, MVP 2 peering, sharing, virtual IPs), microVMs beside VMs and containers, nodes that run on with the control plane down, and an API Tae designs.
+  \item \textbf{Where the others win:} they already exist and are tested, while Nephos v1 costs the most to build and maintain.
+\end{itemize}
+
+\keepblk{32pt}
+\subsection{Closest projects aimed at a cloud on your own hardware}
+
+\begin{keepblock}
+{\small
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{24mm}>{\raggedright\arraybackslash}p{46mm}Y@{}}
+\toprule
+Project & What it already does & Where Nephos v1 differs \\
+\midrule
+\textbf{Incus} \cite{incusinst} & The closest match: one Go daemon per node runs QEMU VMs, LXC system containers and OCI application containers. It has projects with limits, a cluster database in Cowsql, a replicated SQLite \cite{incusdb}, and OIDC sign-in, with fine-grained access through OpenFGA \cite{incusauth}. & VMs run on Cloud Hypervisor, a small Rust VMM, where QEMU is a large C code base (D-08), and microVMs come in MVP 2 (D-53). VPCs with reserved ranges and peering are built in on nftables and VXLAN (D-40, H-13--H-19), while Incus needs OVN, a separate install with its own 3-machine database in a cluster \cite{incusovn}. Nephos has its own API rather than Incus's (D-03). Incus is mature and already covers most of the rest. \\
+\textbf{Ubicloud} \cite{ubicloud} & ``Open source alternative to AWS'': VMs on Cloud Hypervisor, nftables firewalls, private networks, load balancers. AGPL. & Ubicloud's control plane, a separate Ruby app with PostgreSQL, pushes commands to hosts over SSH. In Nephos, each Strata node reconciles on its own and keeps its VMs running while Nephos is down (H-7, H-10), and the control nodes form a cluster through Raft in Strata, with no outside database (D-54, D-61). Nephos and Strata are written in Rust, and 1 or 2 home-lab nodes are enough (D-56). \\
+\textbf{Canonical MicroCloud} \cite{microcloud} & LXD with MicroCeph and MicroOVN: VMs, containers, projects and OVN networks on up to 50 machines. & A lighter stack. MicroCloud runs LXD, Ceph (MicroCeph) and OVN (MicroOVN) on every node, even in a small setup, while Strata is one Rust binary per node, with local LVM thin disks and no Ceph or OVN (H-31). MicroCloud uses LXD's API; Nephos has its own. \\
+\textbf{Harvester} \cite{harvester} & Hyperconverged infrastructure on Kubernetes (KubeVirt, Longhorn), with VM live migration. & No Kubernetes underneath: Strata is one Rust binary per node with a budget of a few hundred MB (D-72), while Harvester asks for 32\,GB of RAM for testing and 64\,GB for production. v1 has no live migration (D-71). \\
+\textbf{Xen Orchestra} \cite{xo} & Self-service ``resource sets'': templates, networks, and vCPU, RAM and disk quotas. & Nephos runs KVM through Cloud Hypervisor, not Xen, and gives each project VPCs with ranges, peering and security groups (H-13--H-19). \\
+\textbf{Cozystack} \cite{cozy} & A Kubernetes-based platform for VMs, Kubernetes clusters and managed databases, with tenants and quotas. & No Kubernetes: Strata runs VMs directly and is sized for a home lab rather than a hosting provider. v1 runs only VMs, with no managed databases or Kubernetes clusters. \\
+\textbf{OpenStack} \cite{osinstall} & A full private-cloud suite: Nova (compute), Neutron (networking), Keystone (identity and projects), Glance (images) and Cinder (volumes), with project quotas and the OpenStack API. & A lighter stack. OpenStack is many separate services, plus an SQL database and a message queue, to deploy and run, and its example setup needs at least two nodes. Nephos is one control plane plus one Strata Rust binary per node, with no outside database, and it runs on a single node (D-56, D-61). It has its own small API rather than the OpenStack API. \\
+\bottomrule
+\end{tabularx}}
+\end{keepblock}
+
+\textbf{How new is it?} No single piece is new. What is new, as far as I found, is the combination: a cloud-style experience on 1--3 small home-lab machines; one engine for VMs now, with microVMs and containers in MVP 2 (D-53); nodes that keep running and recover on their own; and no Ceph or Kubernetes underneath. This is based on the projects' own pages, not an exhaustive survey.
+% =====================================================================
+\keepblk{82pt}
+\sect{cyan!50!black}{Architecture}\label{sec:arch}\nobreak
+
+\keepblk{32pt}
+\subsection{Cluster layout}
+\begin{figbox}[a]
+\begin{tikzpicture}[x=1mm,y=1mm]
+\tikzset{nl/.style={font=\sffamily\scriptsize\bfseries,text=black!55,align=center,inner sep=1pt,minimum height=0pt,minimum width=0pt},
+  bx/.style={minimum width=27mm,minimum height=11mm}}
+\foreach \i/\x/\t in {1/0/{node 1, leader now},2/40/{node 2},3/80/{node 3}}{
+  \node[nl] (l\i) at (\x,40) {control + compute\\\t};
+  \node[dec,bx] (s\i) at (\x,8) {\textbf{Strata}\\[-1pt]{\scriptsize Raft voter}};
+  \node[ext,bx] (b\i) at (\x,-6) {{\footnotesize VMs}\\[-2pt]{\scriptsize Cloud Hypervisor}\\[-2pt]{\scriptsize nftables $\cdot$ LVM thin}};
+}
+\node[nep,bx] (n1) at (0,27) {\textbf{Nephos}\\[-1pt]{\scriptsize on the leader (D-55)}};
+\node[nep,bx] (n2) at (40,27) {{\footnotesize Nephos DB copy}\\[-1pt]{\scriptsize runs Nephos if it leads}};
+\node[nep,bx] (n3) at (80,27) {{\footnotesize Nephos DB copy}\\[-1pt]{\scriptsize runs Nephos if it leads}};
+\foreach \i in {1,2,3}{\node[grp,fit=(l\i)(n\i)(s\i)(b\i)] (h\i) {};}
+\node[nl] (l4) at (124,20.5) {compute node\\4, 5, \dots};
+\node[dec,bx] (s4) at (124,8) {\textbf{Strata}\\[-1pt]{\scriptsize member, no vote}};
+\node[ext,bx] (b4) at (124,-6) {{\footnotesize VMs}\\[-2pt]{\scriptsize Cloud Hypervisor}\\[-2pt]{\scriptsize nftables $\cdot$ LVM thin}};
+\node[grp,fit=(l4)(s4)(b4)] (h4) {};
+\draw[arw,{Latex[length=2.3mm,width=1.7mm]}-{Latex[length=2.3mm,width=1.7mm]},draw=raftC] (s1) -- (s2);
+\draw[arw,{Latex[length=2.3mm,width=1.7mm]}-{Latex[length=2.3mm,width=1.7mm]},draw=raftC] (s2) -- (s3);
+\node[lbl,anchor=south west,align=left,text=raftC!85!black] (cl) at ([yshift=2.5mm]h2.north west) {\textbf{Control nodes} (D-56): Raft voters, blue arrows;\\3 by default; the leader holds the virtual IP};
+\begin{scope}[on background layer]\node[draw=raftC!40,fill=raftC!4,rounded corners=6pt,line width=.5pt,inner sep=2mm,fit=(h1)(h3)(cl)] (vg) {};\end{scope}
+\node[lbl,anchor=north east,align=right,text=raftC!85!black] (co) at (h4.east|-vg.north) {\textbf{Strata cluster} (D-54):\\every node is a member};
+\node[draw=raftC!55,rounded corners=8pt,line width=.7pt,dash pattern=on 4pt off 2pt,inner sep=2.5mm,fit=(vg)(h4)(co)] (cg) {};
+\node[ext] (u) at (0,70) {Browser\\[-1pt]{\scriptsize dashboard session}};
+\node[font=\sffamily\scriptsize\bfseries,text=white,fill=raftC,rounded corners=2pt,inner sep=2pt,anchor=south] (vip) at ([yshift=.6mm]h1.north) {virtual IP};
+\draw[arw] (u) -- (vip);
+\draw[arw,draw=ordC] (n1) -- node[lbl,right=1mm,text=ordC!80!black,fill=none]{local} (s1);
+\draw[line width=.9pt,draw=ordC,rounded corners=3pt] (s1.west) -- (-23,8) -- (-23,-23) -- (124,-23);
+\foreach \i in {2,3,4}{\draw[arw,draw=ordC] (h\i.south|-0,-23) -- (h\i.south);}
+\node[lbl,anchor=north west,align=left,text=ordC!80!black] at ([xshift=-1mm]h1.south west|-0,-24.5) {\textbf{orders} (D-65): Nephos $\to$ the leader's Strata $\to$ the Strata on the workload's node\\Strata nodes talk gRPC over mTLS (D-80)};
+\node[prop,minimum width=40mm] (nas) at (124,-41) {\textbf{NAS share}, optional (H-32)\\[-1pt]{\footnotesize images, opt-in backups}};
+\end{tikzpicture}
+\figcap{\label{fig:layout}Every node is a member of the Strata cluster (D-54). Nodes 1 to 3 are control + compute nodes: Strata there votes in Raft, and the leader holds the virtual IP (D-54). Three is the default count and is configurable; the admin may name preferred ones (D-56, D-57). Nephos runs on the leader's node, here node 1, so requests on the virtual IP reach it there; if leadership moves, Nephos moves with it (D-55). Every control node keeps a copy of Nephos's database, written through Strata's Raft log (D-61). Every node runs VMs through Strata. Later nodes join the cluster as compute nodes, with no vote, and one is promoted if a voter is down for 5 minutes, by default (H-23, D-54, D-59). Orange lines carry orders: Nephos talks only to the Strata on its own node, which forwards each order to the node that runs the workload (D-65). The NAS is optional.}
+\end{figbox}
+
+\textbf{Request path.} A user asks for ``an \code{n1.medium} in my lab VPC''. The request reaches Nephos on the leader's node through the virtual IP (D-55). Nephos checks the user's role and quota, places the VM (Section~\ref{sec:place}), saves the spec in its store through Strata's Raft log (D-61), and then hands the order to the Strata on its own node, the leader, which forwards it to Strata on the chosen node (D-65). Strata there saves the order to its local spec, builds the VM and reports its status back.
+
+\textbf{Failure path.} If a control + compute node dies, Strata on the other two still forms a majority, elects a leader and moves the virtual IP, even while Nephos is down (H-3, D-54). Strata on every node keeps running its VMs from the local spec (H-7, H-10). If the dead node was the leader, Nephos moves with the leadership to the new leader (D-55) and finds its database already there, because every control node keeps a copy (D-61).
+
+\keeptxt{90pt}
+\subsection{Who does what}
+
+{\small
+\begin{xltabular}{\textwidth}{@{}p{2.6cm}YY@{}}
+\toprule
+Area & \textbf{Strata} (every node) & \textbf{Nephos} (cloud layer) \\
+\midrule
+\endhead
+Process & one Rust binary as a systemd service; each workload in its own unit (D-07, D-63) & one copy on Strata's leader node, which moves with the leader (D-55) \\*
+Cluster & Raft on the control nodes (3 by default): membership, quorum, leader election and virtual IP failover (D-54, D-56) & none (D-54) \\
+State & a local spec on disk; follows the newest order, from Nephos or \code{stratactl} (H-10, H-40) & the desired state in SQLite (H-23), with a copy on every control node, written through Strata's Raft log (D-61) \\
+Business & none: no users, quotas or billing (H-9) & users, projects, quotas, tokens and the audit log (H-35, H-42, H-44) \\
+Compute & Cloud Hypervisor and Podman; restarts crashed VMs (H-9) & placement, sizes and resizing (H-29, H-45, H-46) \\
+Network & bridges, VXLAN, nftables, the gateway, DNS answers and virtual IP moves (H-43, H-50) & VPCs, ranges, peering, security groups and DNS records (H-13--H-19) \\
+Storage & LVM thin, linked clones, snapshots and pool monitoring (H-31, H-36) & volumes, images and backup opt-in (H-21, H-32) \\*
+Metrics & reports CPU, RAM and disk use per VM and per node (H-41) & stores history, draws charts and raises alerts (H-41, H-48) \\*
+Trust & owns the CA and node certificate lifecycle (H-26, H-27, D-113) & authorized admins request join tokens and removals through the leader\textquotesingle s Strata \\
+\bottomrule
+\end{xltabular}}
+
+\keepblk{32pt}
+\subsection{How the components talk}\label{sec:proto}\nobreak
+\begin{figbox}[a]
+\begin{tikzpicture}[x=1mm,y=1mm,every node/.append style={minimum height=11mm,minimum width=25mm},lb/.style={lbl,minimum height=0pt,minimum width=0pt}]
+\node[ext] (br) at (0,0) {Browser\\[-1pt]{\scriptsize dashboard session}};
+\node[nep] (nep) at (42,0) {\textbf{Nephos}\\[-1pt]{\scriptsize on the leader (D-55)}};
+\node[dec] (s1) at (90,0) {\textbf{Strata}\\[-1pt]{\footnotesize node A, leader}};
+\node[dec] (s2) at (138,0) {\textbf{Strata}\\[-1pt]{\footnotesize node B}};
+\node[ext] (cli) at (90,33) {\texttt{stratactl}\\[-1pt]{\footnotesize root, local socket (H-40)}};
+\node[ext] (ch) at (76,-27) {Cloud Hypervisor};
+\node[ext] (pod) at (106,-27) {Podman};
+\tikzset{bi/.style={arw,{Latex[length=2.3mm,width=1.7mm]}-{Latex[length=2.3mm,width=1.7mm]}}}
+\draw[bi] (br) -- node[lb,above=6.5mm]{HTTPS\\+ SSE} (nep);
+\draw[bi,draw=ordC] (nep) -- node[lb,above=6.5mm]{local gRPC\\orders, status,\\DB writes (D-61)} (s1);
+\draw[bi,draw=raftC] (s1) -- node[lb,above=6.5mm]{gRPC + mTLS (D-80)\\Raft (D-54), virtual IP\\moves, forwarded\\orders (D-65)} (s2);
+\draw[arw] (cli) -- (s1);
+\draw[arw] (s1.south) -- (90,-14) -| (ch.north);
+\draw[arw] (90,-14) -| (pod.north);
+\node[lb,anchor=west] at (91.5,-9.5) {REST on Unix sockets};
+\end{tikzpicture}
+\figcap{Nephos uses a local gRPC socket to reach Strata (D-22). Strata authenticates remote nodes with their Strata-issued certificates (H-26). Strata nodes talk to each other for Raft and to move virtual IPs (H-50, D-54), over the same gRPC and mutual TLS (D-80). Nephos runs on the leader's node (D-55) and sends its database writes to Strata as Raft entries (D-61). Nephos talks only to that Strata, which forwards each order to the Strata on the node that runs the workload; Nephos keeps no connections to other nodes (D-65).}
+\end{figbox}
+
+\textbf{Why gRPC} (D-22): one stack gives typed contracts, mutual TLS, deadlines and streams in both directions \cite{grpc}, and \code{tonic} generates both sides in Rust. Browsers can't call gRPC directly, so the public API stays REST over HTTPS, and Server-Sent Events push updates to the notification bell \cite{sse}.
+
+{\small
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{30mm}>{\raggedright\arraybackslash}p{26mm}>{\raggedright\arraybackslash}p{22mm}>{\raggedright\arraybackslash}p{20mm}Y@{}}
+\toprule
+Option & Typed contract & Streaming & Extra process & Verdict \\
+\midrule
+\rowcolor{accent!8}\textbf{gRPC} (pick) & protobuf + codegen & both ways & none & fits, with deadlines built in \\
+REST/JSON & via OpenAPI & SSE, one way & none & loose contracts \\
+NATS bus & no & yes & broker & one more thing to fail over \\
+WebSockets & no & yes & none & we write the schema and retries \\
+\bottomrule
+\end{tabularx}}
+
+% =====================================================================
+\keeptxt{50pt}
+\sect{cyan!50!black}{Resource lifecycles}\label{sec:lifecycle}\nobreak
+
+Every resource has its own state machine (H-25). In managed mode Nephos owns the \emph{spec}, what the resource should be, and Strata reports the \emph{status}, what it is. A-1 defines the lifecycle defaults below.
+
+\begin{figbox}
+\begin{tikzpicture}[x=1mm,y=1mm,every node/.append style={minimum height=11mm}]
+\node[nep,minimum width=34mm] (nep) at (46,26) {\textbf{Nephos}\\[-1pt]{\scriptsize spec: desired state}};
+\node[ext,minimum width=28mm] (cli) at (0,0) {\texttt{stratactl}\\[-1pt]{\scriptsize local, root only}};
+\node[dec,minimum width=34mm] (cp)  at (46,0) {\textbf{Local spec}\\[-1pt]{\scriptsize on disk; newest order wins}};
+\node[dec,minimum width=30mm] (rl)  at (89,0) {\textbf{Reconcile loop}\\[-1pt]{\scriptsize compare, then act}};
+\node[ext,minimum width=32mm] (rt)  at (136,0) {Cloud Hypervisor,\\Podman, LVM, nftables};
+\node[grp,fit=(cp)(rl),label={[glab]below:{Strata, on each node}}] (st) {};
+\draw[arw] (nep) -- node[lbl,right=1.5mm,fill=none]{order} (cp);
+\draw[arw] (cli) -- node[lbl,above=1mm,fill=none]{order} node[lbl,below=1mm,fill=none]{(H-40)} (cp);
+\draw[arw] (cp) -- (rl);
+\draw[arw] ([yshift=2.5mm]rl.east) -- node[lbl,above=1mm,fill=none]{act} ([yshift=2.5mm]rt.west);
+\draw[arw] ([yshift=-2.5mm]rt.west) -- node[lbl,below=1mm,fill=none]{state} ([yshift=-2.5mm]rl.east);
+\draw[arw] (rl.north) |- node[lbl,pos=.3,right=1.5mm,fill=none,align=left]{status, when\\Nephos is reachable} (nep.east);
+\end{tikzpicture}
+\figcap{\label{fig:reconcile}One loop for every resource. It runs from the local spec, so VMs keep running while Nephos is down (H-7) and come back after a power cut (H-1). When Nephos comes back, it resends its state as a new order (H-40).}
+\end{figbox}
+
+\keepblk{32pt}
+\subsection{VM}
+\begin{figbox}[a]
+\begin{tikzpicture}[x=1mm,y=1mm,st/.append style={minimum width=24mm}]
+\node[start] (s0) at (-4,0) {};
+\node[st,minimum width=21mm] (pend) at (15,0)   {pending};
+\node[st,minimum width=21mm] (crt)  at (43,0)  {creating};
+\node[st,minimum width=21mm] (fail) at (43,-27) {failed};
+\node[st]  (run)  at (80,0)  {\textbf{running}};
+\node[st]  (stp)  at (118,0) {\textbf{stopped}};
+\node[st,minimum width=36mm] (unk) at (99,-27) {\textbf{unknown}\\[-1pt]{\footnotesize node unreachable (H-6)}};
+\node[grp,fit=(run)(stp)(unk),inner xsep=7pt,inner ysep=7pt] (home) {};
+\node[glab,anchor=north west] at ([yshift=-1mm]home.south west) {home node only, no failover (H-5)};
+\node[st]  (del)  at (147,-27)  {\textbf{deleting}};
+\node[st,minimum width=29mm]  (gone) at (147,-52){\textbf{gone}\\[-1pt]{\footnotesize VM + disk, no undo}};
+\draw[arw] (s0) -- (pend);
+\draw[arw] (pend) -- node[lbl,above=6.5mm]{placed or\\node picked} (crt);
+\draw[arw] (crt) -- node[lbl,above=6.5mm]{booted} (run);
+\draw[arw] (crt) -- node[lbl,right=1.5mm]{error} (fail);
+\draw[arw] ([yshift=2mm]run.east) -- node[lbl,above=1mm,fill=none]{stop} ([yshift=2mm]stp.west);
+\draw[arw] ([yshift=-2mm]stp.west) -- node[lbl,below=1mm,fill=none]{start} ([yshift=-2mm]run.east);
+\tikzset{bi/.style={arw,{Latex[length=2.3mm,width=1.7mm]}-{Latex[length=2.3mm,width=1.7mm]}}}
+\draw[bi] (88,-5) -- (88,-21.5);
+\draw[bi] (110,-5) -- (110,-21.5);
+\draw[arw] ([xshift=-5mm]run.north) .. controls +(-4,13) and +(4,13) .. ([xshift=5mm]run.north) node[lbl,midway,above=.5mm]{crashed: restart (H-9)\\grow in headroom (H-46)};
+\draw[arw] ([xshift=-5mm]stp.north) .. controls +(-4,13) and +(4,13) .. ([xshift=5mm]stp.north) node[lbl,midway,above=.5mm]{any resize,\\shrink (H-46)};
+\draw[arw] (stp.east) -| node[lbl,pos=.7,left=1mm]{spec deleted} (del.north);
+\draw[arw] (del) -- node[lbl,left=1.5mm,align=right]{cut off: runs\\on reconnect (H-11)} (gone);
+\end{tikzpicture}
+\figcap{\label{fig:vmstate}VM. Placement, or the node the user picks, sets the VM's home node (H-29, H-49). Growing CPU or RAM past the boot headroom, or shrinking either, requires stopping the VM (H-46). A dead node's VMs show as unknown, never as stopped (H-6). Creation proceeds from pending to creating, then running or failed.}
+\end{figbox}
+
+\keepblk{32pt}
+\subsection{VPC}
+\begin{figbox}[a]
+\begin{tikzpicture}[x=1mm,y=1mm,st/.append style={minimum width=30mm}]
+\node[ext,minimum width=34mm] (req) at (0,0)  {create\\[-1pt]{\scriptsize suggested range (H-15)}};
+\node[ext,minimum width=34mm] (fv)  at (58,26) {first VM, no VPC};
+\node[st]  (rej)  at (0,-28)  {\textbf{rejected}};
+\node[st]  (rec)  at (58,0)   {\textbf{record only}\\[-1pt]{\scriptsize no node footprint}};
+\node[st]  (act)  at (130,0)  {\textbf{active}\\[-1pt]{\scriptsize config on its VMs' nodes}};
+\node[st]  (conf) at (130,-28){\textbf{in conflict}\\[-1pt]{\scriptsize keeps running}};
+\node[st] (gone) at (58,-28) {deleted};
+\draw[arw] (req) -- node[lbl,above=1mm,fill=none]{free range} (rec);
+\draw[arw] (req) -- node[lbl,right=1.5mm,align=left]{touches a reserved\\range (H-13)} (rej);
+\draw[arw] (fv) -- node[lbl,left=1.5mm]{default VPC (H-16)} (rec);
+\draw[arw] ([yshift=2mm]rec.east) -- node[lbl,above=6mm]{first VM placed:\\config pushed (H-24)} ([yshift=2mm]act.west);
+\draw[arw] ([yshift=-2mm]act.west) -- node[lbl,below=1mm,fill=none]{last VM gone:\\config removed} ([yshift=-2mm]rec.east);
+\draw[arw] ([xshift=-5mm]act.south) -- node[lbl,left=1.5mm,align=right]{range reserved\\later (H-13)} ([xshift=-5mm]conf.north);
+\draw[arw] ([xshift=5mm]conf.north) -- node[lbl,right=1.5mm,align=left]{all ranges\\clear} ([xshift=5mm]act.south);
+\draw[arw] (rec) -- node[lbl,right=1.5mm,align=left]{delete, only\\when empty} (gone);
+\end{tikzpicture}
+\figcap{\label{fig:vpcstate}VPC. An empty VPC is only a record; a node gets the VPC's config only while it hosts one of the VPC's VMs (H-24). A VPC can be deleted only when empty, its config is removed with the last VM, and it automatically leaves conflict only after rechecking all reserved ranges.}
+\end{figbox}
+
+\keepblk{32pt}
+\subsection{Node}
+\begin{figbox}[a]
+\begin{tikzpicture}[x=1mm,y=1mm,st/.append style={minimum width=32mm}]
+\node[st]  (wait) at (0,9)    {\textbf{joining}\\[-1pt]{\scriptsize one-time token (H-26)}};
+\node[st]  (cmp)  at (0,-24)  {\textbf{compute}\\{\scriptsize cluster member, no vote}};
+\node[st]  (ctl)  at (88,-24) {\textbf{control + compute}\\{\scriptsize Raft voter in Strata}};
+\node[st]  (rm)   at (88,-56) {\textbf{removed}\\{\scriptsize certificate revoked (H-27)}};
+\draw[arw] (wait) -- node[lbl,right=1mm,align=left,pos=.4]{token accepted:\\certificate issued} (cmp);
+\draw[arw] ([yshift=1.5mm]cmp.east) -- node[lbl,above=1mm,align=center]{first 3 or preferred nodes,\\or a voter down 5 min:\\learner first, then voter} ([yshift=1.5mm]ctl.west);
+\draw[arw] (ctl) -- node[lbl,right=1mm]{removed by admin} (rm);
+\draw[arw] ([yshift=-1.5mm]ctl.west) -- node[lbl,below=1mm,align=center]{stand-in, once the preferred node\\is back and caught up (D-60)} ([yshift=-1.5mm]cmp.east);
+\node[lbl,align=center,text=black!55] at (44,-40) {each change one at a time, quorum held};
+\draw[arw] (cmp.south) |- node[lbl,pos=.75,above=.5mm]{removed by admin} (rm.west);
+\node[grp,fit={(wait)(cmp)(ctl)(rm)(116,-56)(-22,-56)},inner sep=5pt,label={[glab]above:{Role, kept by Strata (H-23, H-27, D-54, D-56--D-60)}}] (rg) {};
+\node[lbl,anchor=north,align=center] at ([yshift=-1mm]rg.south) {Voter target by enrolled nodes $N$: $v(N)=N$ for $N\le 2$, else $3$ by default and configurable (D-56).\\The admin may name preferred voters (D-57) and rank them for leadership (D-58).\\If a voter is down for 5 minutes (default, configurable), Strata promotes a stand-in (D-59)\\and swaps the preferred node back as soon as it can (D-60).};
+\end{tikzpicture}
+\figcap{\label{fig:nodestate}Node role. Removing a node revokes its certificate, so it can no longer talk to the cluster (H-27).}
+\end{figbox}
+\begin{figbox}[k]
+\begin{tikzpicture}[x=1mm,y=1mm,st/.append style={minimum width=32mm}]
+\node[st]  (rdy)  at (0,-103)   {\textbf{ready}};
+\node[st]  (unr)  at (0,-127) {\textbf{unreachable}\\{\scriptsize its VMs: unknown}};
+\node[st]  (upg)  at (80,-103)   {\textbf{upgrading}\\{\scriptsize VMs untouched (H-39)}};
+\draw[arw] ([xshift=-5mm]rdy.south) -- node[lbl,left=1mm,align=right]{link or\\power lost} ([xshift=-5mm]unr.north);
+\draw[arw] ([xshift=5mm]unr.north) -- node[lbl,right=1mm,align=left]{back: reconciles\\to spec (H-1)} ([xshift=5mm]rdy.south);
+\draw[arw] ([yshift=2mm]rdy.east) -- node[lbl,above=.5mm]{one node at a time} ([yshift=2mm]upg.west);
+\draw[arw] ([yshift=-2mm]upg.west) -- node[lbl,below=.5mm]{done or rolled back} ([yshift=-2mm]rdy.east);
+\draw[arw] ([xshift=-5mm]rdy.north) to[out=110,in=70,looseness=4] node[lbl,above=.5mm]{certificate renews\\every 2 months (H-27)} ([xshift=5mm]rdy.north);
+\node[grp,fit={(rdy)(unr)(upg)(-22,-103)(108,-103)(0,-76)},inner sep=5pt,label={[glab]above:{Health (H-2, H-3, H-8, H-39)}}] (hg) {};
+\node[lbl,anchor=north,text width=120mm] at ([yshift=-1mm]hg.south) {Lose 1 of 2 nodes: control becomes read-only. Lose 1 of 3: full control remains. VMs keep running either way. Control + compute nodes upgrade last.};
+\end{tikzpicture}
+\figcap{\label{fig:nodehealth}Node health. Certificates renew on their own, and an unreachable node's VMs show as unknown, never as stopped (H-6).}
+\end{figbox}
+
+\keepblk{32pt}
+\subsection{Disk}
+\begin{figbox}[a]
+\begin{tikzpicture}[x=1mm,y=1mm,st/.append style={minimum width=30mm}]
+\node[st] (crt)  at (0,0)    {creating\\[-1pt]{\scriptsize linked clone (H-31)}};
+\node[st]  (use)  at (56,0)   {\textbf{in use}\\[-1pt]{\scriptsize by its VM}};
+\node[st] (det)  at (118,0)  {detached\\[-1pt]{\scriptsize data volume}};
+\node[st]  (lost) at (0,-30) {\textbf{lost}\\[-1pt]{\scriptsize no backup (H-21)}};
+\node[st]  (gone) at (118,-30){\textbf{gone}};
+\draw[arw] (crt) -- node[lbl,above=1mm,fill=none]{attached} (use);
+\draw[arw] ([yshift=2mm]use.east) -- node[lbl,above=1mm,fill=none]{detach} ([yshift=2mm]det.west);
+\draw[arw] ([yshift=-2mm]det.west) -- node[lbl,below=1mm,fill=none]{attach} ([yshift=-2mm]use.east);
+\draw[arw] ([xshift=-6mm]use.south) |- node[lbl,pos=.75,above=1mm,fill=none]{node's disk dies} (lost.east);
+\draw[arw] ([xshift=6mm]use.south) |- node[lbl,pos=.75,above=1mm,fill=none]{VM deleted (H-11)} (gone.west);
+\draw[arw] (det) -- node[lbl,right=1.5mm]{delete} (gone);
+\draw[arw] ([xshift=-5mm]use.north) .. controls +(-5,14) and +(5,14) .. ([xshift=5mm]use.north) node[lbl,midway,above=.5mm]{snapshot, roll back (H-22)\\grow only (H-46)};
+\node[lbl,anchor=north] at (59,-40) {At 90\,\% pool use or more, Strata blocks new disks (H-36).};
+\end{tikzpicture}
+\figcap{\label{fig:diskstate}Disk. A disk is local to its home node, and backups are off by default (H-21). Snapshots protect against mistakes, not against a dead drive (H-22). Disks only grow. Data volumes can detach and reattach after creation.}
+\end{figbox}
+
+\keepblk{32pt}
+\subsection{Virtual IP}
+\begin{figbox}[a]
+\begin{tikzpicture}[x=1mm,y=1mm,st/.append style={minimum width=30mm}]
+\node[start] (s0) at (-14,0) {};
+\node[st]  (dec) at (14,0)   {\textbf{declared}\\[-1pt]{\scriptsize IP + allowed VMs}};
+\node[st] (fre) at (14,-30) {unheld};
+\node[st]  (hA)  at (74,0)  {\textbf{held by VM A}};
+\node[st]  (hB)  at (74,-30) {\textbf{held by VM B}};
+\node[st]  (mov) at (132,-15) {\textbf{moving}\\[-1pt]{\scriptsize about 1\,s blip}};
+\draw[arw] (s0) -- (dec);
+\draw[arw] (dec) -- node[lbl,above=6mm]{rule pushed to\\every VPC node} (hA);
+\draw[arw] (dec) -- node[lbl,right=1.5mm]{no VM claims it} (fre);
+\draw[arw] (fre) -- node[lbl,above=1mm,fill=none]{an allowed\\VM claims it} (hB);
+\draw[arw] (hA.east) -| node[lbl,pos=.3,above=1mm,fill=none]{B sends GARP} (mov.north);
+\draw[arw] (mov.south) |- node[lbl,pos=.7,below=1mm,fill=none]{nodes updated} (hB.east);
+\draw[arw] (hB) -- node[lbl,right=1.5mm]{A claims back} (hA);
+\node[lbl,anchor=north] at (66,-43) {This works while Nephos is down; Nephos only records the holder.};
+\end{tikzpicture}
+\figcap{\label{fig:vipstate}Virtual IP, a resource of its own in the VPC (H-50). Spec: the IP and the VMs allowed to hold it. Status: which VM holds it now. Without a claimant the address is unheld.}
+\end{figbox}
+
+\keepblk{32pt}
+\subsection{DNS record}
+\begin{figbox}[a]
+\begin{tikzpicture}[x=1mm,y=1mm,st/.append style={minimum width=30mm}]
+\node[ext,minimum width=28mm] (vm) at (0,0) {VM created};
+\node[ext,minimum width=28mm] (us) at (0,-24) {user adds\\a record};
+\node[st]  (aut) at (48,0)  {\textbf{automatic}\\[-1pt]{\scriptsize name $\to$ IP, PTR}};
+\node[st]  (usr) at (48,-24) {\textbf{user record}\\[-1pt]{\scriptsize A, AAAA, CNAME, TXT, SRV}};
+\node[st]  (rej) at (48,-48) {\textbf{rejected}\\[-1pt]{\scriptsize MX, NS, other types}};
+\node[st]  (srv) at (112,-12) {\textbf{served}\\[-1pt]{\scriptsize by each node, in its VPC}};
+\node[st,minimum width=26mm] (gon) at (112,-42) {removed};
+\draw[arw] (vm) -- (aut);
+\draw[arw] (us) -- (usr);
+\draw[arw] (us.south) |- (rej.west);
+\draw[arw] (aut.east) -| node[lbl,pos=.3,above=1mm,fill=none]{pushed} ([xshift=-8mm]srv.north);
+\draw[arw] (usr.east) -| node[lbl,pos=.3,below=1mm,fill=none]{pushed} ([xshift=-8mm]srv.south);
+\draw[arw] ([xshift=8mm]srv.south) -- node[lbl,right=1.5mm,align=left]{VM or record\\deleted} ([xshift=8mm]gon.north);
+\end{tikzpicture}
+\figcap{\label{fig:dnsstate}DNS record (H-43). Nephos pushes the name table with the VPC config, and each node answers for its own VMs. VM deletion removes its generated entry. Manual records persist until removed or their VPC is deleted.}
+\end{figbox}
+
+\keepblk{32pt}
+\subsection{API token}
+\begin{figbox}[a]
+\begin{tikzpicture}[x=1mm,y=1mm,st/.append style={minimum width=30mm}]
+\node[start] (s0) at (-20,0) {};
+\node[st]  (act) at (14,0)  {\textbf{active}\\[-1pt]{\scriptsize one user; all or one project}};
+\node[st]  (rev) at (78,0)  {\textbf{revoked}};
+\node[st] (exp) at (78,-26) {expired};
+\node[st,minimum width=28mm] (own) at (130,0) {owner removed};
+\draw[arw] (s0) -- node[lbl,above=1mm,fill=none]{create} (act);
+\draw[arw] (act) -- node[lbl,above=1mm,fill=none]{revoke, any time} (rev);
+\draw[arw] (act.south) |- node[lbl,pos=.75,above=1mm,fill=none]{expiry, if set} (exp.west);
+\draw[arw] (own) -- node[lbl,above=6mm]{all their\\tokens} (rev);
+\end{tikzpicture}
+\figcap{\label{fig:tokenstate}API token (H-42), in MVP 3 (D-106). The Nephos CLI, which also comes in MVP 3 (D-64), signs in once and keeps a token. Expiry is optional. Account removal revokes all its tokens.}
+\end{figbox}
+
+\keepblk{32pt}
+\subsection{Device}
+\begin{figbox}[a]
+\begin{tikzpicture}[x=1mm,y=1mm,st/.append style={minimum width=28mm}]
+\node[st] (fnd) at (0,0)    {found on node\\{\scriptsize PCI device}};
+\node[st]  (ok)  at (50,0)   {\textbf{assignable}\\{\scriptsize marked by admin}};
+\node[st]  (prj) at (100,0)  {\textbf{assigned}\\{\scriptsize to one project}};
+\node[st]  (att) at (100,-28) {\textbf{attached}\\{\scriptsize to one VM}};
+\draw[arw] (fnd) -- node[lbl,above=1mm]{admin marks} (ok);
+\draw[arw] ([yshift=2mm]ok.east) -- node[lbl,above=.5mm]{admin assigns} ([yshift=2mm]prj.west);
+\draw[arw] ([yshift=-2mm]prj.west) -- node[lbl,below=.5mm]{unassign} ([yshift=-2mm]ok.east);
+\draw[arw] ([xshift=-5mm]prj.south) -- node[lbl,left=1mm,align=right]{VM placed on\\the device's node} ([xshift=-5mm]att.north);
+\draw[arw] ([xshift=5mm]att.north) -- node[lbl,right=1mm,align=left]{detach or\\VM deleted} ([xshift=5mm]prj.south);
+\node[lbl,anchor=west,align=left] at ([xshift=2mm]att.east) {its VM can't move\\to another node};
+\end{tikzpicture}
+\figcap{\label{fig:devstate}Device passthrough (H-47). Only an admin assigns a device to a project. A device serves one VM at a time, and that VM is placed on the device's node. Discovery starts on the node. A stopped VM retains its device until explicit detach or deletion.}
+\end{figbox}
+% =====================================================================
+\keeptxt{82pt}
+\sect{blue!60!black}{Strata: the node engine}\label{sec:strata}\nobreak
+
+\keeptxt{32pt}
+\subsection{What it is}
+Strata is one Rust binary per node, run as a systemd service rather than in a container (D-07). It knows nothing about the business but manages its own node well (H-9): it builds, restarts and destroys what its spec lists, watches its disks and reports health.
+
+\begin{itemize}
+  \item \textbf{Local spec} (H-10). Each node keeps on disk what it should run. After a power cut, it brings its VMs back without Nephos (H-1).
+  \item \textbf{Newest order wins} (H-40). An order from Nephos and an order from \code{stratactl} are the same kind of thing. Nephos does not adopt changes made with \code{stratactl}; when it comes back, it sends its own state again, and Strata follows that.
+  \item \textbf{Deletes are final} (H-11). A VM deleted while its node was cut off is destroyed, disk included, as soon as the node reconnects.
+  \item \textbf{Independent of Nephos} (H-7). Strata boots independently. When Nephos is down, VMs keep running untouched.
+  \item \textbf{Workloads outlive Strata} (D-63). Every workload runs as its own process in its own systemd unit or scope, never as a child in Strata's service cgroup. systemd's default \code{KillMode=control-group} kills every process left in a unit's cgroup when the unit stops \cite{systemdkill}, so a Strata restart would take its children with it. All workload units sit under one slice, \code{strata.slice}, separate from \code{strata.service}: restarting the service leaves them running, and \code{systemctl stop strata.slice strata.service} stops everything Strata runs on the node. This applies to VMs on Cloud Hypervisor now, and to containers and microVMs in MVP 2. nftables rules and LVM volumes live in the kernel, so they stay as well. systemd restarts Strata if it crashes, and on startup Strata takes the running workloads back through its reconcile loop.
+  \item \textbf{Forms the cluster} (D-54). Strata on nodes 1 to 3 runs Raft: membership, quorum, leader election and the virtual IP on the leader (Section~\ref{sec:raft}). The cluster heals itself even while Nephos is down.
+\end{itemize}
+
+\keeptxt{32pt}
+\subsection{Workload runtimes}
+\begin{itemize}
+  \item \textbf{Orbs and Sparks: Cloud Hypervisor} (D-08). Sparks come in MVP 2 (D-53). Each VM is its own Cloud Hypervisor process in its own systemd unit, so restarting or upgrading Strata never touches a running VM, and Strata reattaches to it when it comes back (H-39, D-63).
+  \item \textbf{Cubes: Podman} (D-09), in MVP 2 (D-53). Podman has no daemon, and containers run as root or as a normal user \cite{podman}. Each container runs under its own \code{conmon} monitor process in its own unit, so a Strata restart does not stop it (D-63).
+  \item \textbf{Networking: nftables} (D-08), with bridges and VXLAN (Section~\ref{sec:net}). Strata also does NAT and VRF egress routing and moves the cluster's virtual IP itself, with no keepalived, so there is no separate \code{nephos-node} agent (D-99). keepalived would run a second election beside Raft, and the two could disagree: the virtual IP would sit on one node while the leader runs on another, and nothing would report it. A NAT bug can now crash Strata on one node, but Raft fails over and the virtual IP follows the new leader.
+\end{itemize}
+
+\keeptxt{32pt}
+\subsection{Serial console}
+Every VM gets an always-on serial console in the dashboard, streamed from Strata over the mutual TLS link (H-38). It is the way in when SSH or cloud-init fails. The console shows the guest's own login prompt, so it needs a user with a password inside the VM, as on AWS and GCP. When creating an Orb, the user can set an optional console password; it goes in only as a hash through cloud-init and is never stored, like the VM password (D-32, D-107). If an Orb has only SSH keys and no console password, the Console tab says plainly that nobody can log in there, though boot messages still show (D-108). Cloud Hypervisor always has a 16550A serial port, and Strata routes it to a Unix socket instead of the default \code{null} \cite{chdev,chreadme}. Linux guests need \code{console=ttyS0} on their kernel command line; distro cloud images usually set it. A graphical console has to wait, because Cloud Hypervisor has no display device (H-38, Section~\ref{sec:chfacts}).
+
+\keeptxt{32pt}
+\subsection{Standalone Strata and optional Nephos (D-113)}
+A fresh Strata node has no dependency on Nephos, its database, a catalog or a dashboard. The diagrams showing both products describe managed mode.
+
+\begin{enumerate}
+\item On a fresh node, root runs \code{stratactl init} with the cluster name, VIP, interface and storage device. Strata generates the cluster identity and CA, creates the first voter and issues its certificate. One node is enough.
+\item Root uses \code{stratactl join-token} on the leader. A new member uses \code{stratad join}. Strata handles membership, renewal, revocation and failover. The same operations remain available after Nephos installation.
+\item Root selects the target host, imports a local file or URL, defines a network and volumes, and applies a workload spec through the local socket. Strata validates capacity, persists the spec and reconciles after restart. No account, project, cloud quota or Nephos scheduler is required. Local status, console, logs and tasks remain available. Standalone nodes keep bounded local metrics and do not wait for an external acknowledgement.
+\end{enumerate}
+
+\textbf{Adding Nephos.} Installation alone changes nothing. Run \code{stratactl enable-nephos -\mbox{-}check} on the leader for an advisory check. A real request has a UUID and follows these steps.
+\begin{enumerate}
+  \item With quorum, commit the request, its preparation index and mode \code{preparing} in one entry. Freeze membership changes until a terminal outcome. A different request during preparation returns the active request ID. A retry of the same ID resumes or returns its recorded result.
+  \item Obtain a durable fence from every enrolled member. Each node confirms the committed mode through a quorum-confirmed leader read, drains in-flight local mutations, writes the request ID and index to \code{node.db}, and inventories local specs, runtime and disks under the fence. During preparation, reject new mutations and keep read-only diagnostics available. Stopped workloads, volumes, snapshots, user networks, imported images, caches and active tasks block activation. Empty pools, membership, certificates and unrelated host files can stay.
+  \item Commit exactly one terminal result and the mode change together. Any blocker or unreachable member aborts. Successful activation requires all members to acknowledge the same preparation index and confirm emptiness. Log a common schema revision and bootstrap data for the initial Nephos store. Control nodes create and durably publish that store during apply. Start Nephos only on a leader that applied the enabling entry. Activation never imports or deletes a user resource.
+  \item A successor resumes the committed request and collects fresh acknowledgments for its preparation index. A timeout alone never releases a local fence. A node reads the current committed mode and index before releasing or replacing its fence. Ignore stale or conflicting outcomes. A partitioned node stays fenced until contact returns, even after an abort has committed elsewhere.
+\end{enumerate}
+
+\subsection{\code{stratactl}}
+A local CLI for root only, over a local socket (H-40). It works with Nephos running, stopped or absent and covers status, listing VMs, starting and stopping them, logs, the serial console, upgrading Strata from a file, and a node-wide stop-all that stops every workload under \code{strata.slice} and Strata itself (D-63). \code{stratactl} is part of MVP 1 (D-64). The dashboard and the MVP 3 Nephos CLI use the Nephos API. \code{stratactl} calls Strata directly. Strata reloads the latest node settings from \code{node.db} (\code{spec\_node}) on restart. Root commands apply immediately even while Nephos is healthy. Nephos can restore its desired state at the next reconciliation. Before a local create in managed mode, warn that a full replacement can delete an unlisted workload and its disks (H-11). Standalone clusters reject controller replacements.
+
+\keeptxt{32pt}
+\subsection{Upgrades}
+Strata upgrades one node at a time, control + compute nodes last, and can roll back to the previous version (H-8, H-39). Nephos is simply redeployed; if it breaks, nothing on the nodes notices (H-7, H-8).
+
+\keeptxt{32pt}
+\subsection{Cluster: Raft in Strata}\label{sec:raft}\nobreak
+Strata holds the clustering (D-54): on the voters it keeps membership, quorum and the leader, and the leader holds the virtual IP (Section~\ref{sec:ha}). Nephos has no clustering. Raft commits a write once a majority of voters hold it, and a cluster of $v$ voters keeps working while a majority is alive \cite{raft}:
+\[
+q = \left\lfloor \tfrac{v}{2} \right\rfloor + 1, \qquad f = \left\lfloor \tfrac{v-1}{2} \right\rfloor .
+\]
+
+{\small
+\begin{tabularx}{\textwidth}{@{}lcccY@{}}
+\toprule
+Enrolled nodes $N$ & Default voters $v(N)$ & Majority $q$ & Can lose $f$ & Behaviour \\
+\midrule
+1 & 1 & 1 & 0 & always the leader; works, with no fault tolerance \\
+2 & 2 & 2 & 0 & lose one: VMs keep running and cluster writes stop (H-2) \\
+3 or more & 3 & 2 & 1 & lose one: full control remains (H-3) \\
+\bottomrule
+\end{tabularx}}
+
+Two voters give no fault tolerance: a majority of 2 is both, so losing either one stops control changes. Quorum is computed from the committed voter set, including its unavailable members. Outages do not lower the required majority. The target is configurable (D-56). With five configured voters, the cluster can lose two.
+
+\textbf{Roles} (H-23, D-54, D-56--D-60). With one or two nodes, every node is a control + compute node and a Raft voter. From three nodes on, three nodes vote by default, even in large clusters. The admin can name which nodes should vote, e.g.\ always-on low-power ones; if none are named, the first three to join vote. Later nodes join as compute nodes. The admin's choice is a preference, not a fixed list: when the situation doesn't allow it, other nodes serve as control nodes (D-57). If a voter, preferred or not, is down for 5 minutes, Strata promotes a healthy compute node on its own (D-59), one change at a time and only while quorum holds: the new node joins as a non-voting learner, catches up on the log, and is then swapped in as a voter. The 5-minute wait is the default and is configurable, so a quick reboot doesn't cause a swap. ``Preferred'' means Strata restores the preferred set whenever it is possible, at any time (D-60): once a preferred node is back, healthy and caught up, it gets its vote back through the same learner-then-voter change, and the stand-in returns to compute. The Strata leader rechecks the roles on every join, leave or long absence. Each control node has a configurable leader rank (D-58): lower-ranked voters wait longer before calling an election, and when the highest-ranked voter is back and healthy, the current leader hands leadership to it. The virtual IP and Nephos move with the leadership (D-55). A preferred node that comes back regains its vote first (D-60), and then its rank applies. The Raft paper describes non-voting members catching up before a membership change \cite{raft}.
+
+\keepblk{32pt}
+\subsection{Joining and trust}
+\begin{figbox}[a]
+\begin{tikzpicture}[x=1mm,y=1mm,every node/.append style={minimum height=11mm,minimum width=28mm},lb/.style={lbl,minimum height=0pt,minimum width=0pt}]
+\node[ext] (ad) at (0,0) {\textbf{Admin}\\[-1pt]{\scriptsize makes a join token}};
+\node[dec] (n) at (44,0) {\textbf{New node}\\[-1pt]{\scriptsize presents the token}};
+\node[nep] (ca) at (88,0) {\textbf{Strata CA}\\[-1pt]{\scriptsize 10-year root}};
+\node[dec] (j) at (132,0) {\textbf{Node joins}\\[-1pt]{\scriptsize 2-month certificate}};
+\node[dec] (rm) at (132,-30) {\textbf{Removed}\\[-1pt]{\scriptsize certificate revoked}};
+\draw[arw] (ad) -- node[lb,above=6.5mm]{one-time\\token} (n);
+\draw[arw] (n) -- node[lb,above=6.5mm]{checks\\the token} (ca);
+\draw[arw] (ca) -- node[lb,above=6.5mm]{signs a\\certificate} (j);
+\draw[arw] ([xshift=7mm]j.south) -- node[lb,right=1.5mm,align=left]{admin\\removes} ([xshift=7mm]rm.north);
+\draw[arw] ([xshift=-7mm]j.south) |- (96,-14) node[lb,midway,below=1mm,fill=none,anchor=north]{} -| (ca.south);
+\node[lb,anchor=north] at (108,-15.5) {renews by itself over mTLS (H-27)};
+\end{tikzpicture}
+\figcap{After bootstrap, a node gets its first certificate with a one-time join token (H-26). Remote Strata orders require an authenticated and authorized Strata peer. Nephos sends its orders over the leader's local socket.}
+\end{figbox}
+
+\textbf{Peer revocation.} Removal records the inactive member and revokes its certificates in Strata's committed state. A recipient authenticates the mTLS connection and checks the peer's exact node ID and certificate serial with the current Strata leader via \code{PeerService.CheckPeerAccess}. The leader verifies that both caller and peer are active in a quorum-confirmed read, including the certificate's serial, expiry and revocation. The receiving node still checks that the requested operation is allowed for its target resource. A successful check authorizes one direct VIP announcement or one transfer window of at most 1\,MiB and 1\,s, whichever comes first. End a stream on denial, timeout or loss of quorum. Existing forwarding stays in place while new guest VIP announcements or blob reads pause. They continue during a Nephos outage when Strata has quorum. Raft traffic follows its own role and term checks against local committed membership, and bootstrap and certificate renewal use the dedicated trust paths. Peer authorization uses OpenRaft's quorum-confirmed read \cite{openraftread}.
+
+
+\textbf{Install paths} (D-16): a \code{.deb} on plain Debian, or our own Debian ISO with only the Strata package added. Both use the same package. On join, Strata sends a full-size don't-fragment ping to every node, so a wrong MTU setting fails loudly (D-45).
+
+\keeptxt{32pt}
+\subsection{Metrics reporting}
+Each VM runs in its own cgroup named by its VM ID, so a metric always maps to the right VM (D-14). About every 10\,s, a loop reads CPU, memory and I/O from the cgroup v2 files \cite{cgv2} and reports them to Nephos, per VM and per node (H-41). There is no metrics agent and no separate metrics database.
+
+% =====================================================================
+\keeptxt{82pt}
+\sect{orange!75!black}{Nephos: the control plane}\label{sec:nephos}\nobreak
+
+\keeptxt{32pt}
+\subsection{What carries over from today's Nephos}
+Keep the Rust stack (tokio, axum, sqlx), desired state, reconcilers, operation steps and per-resource \code{Provider} boundaries. Review existing code individually against the new contracts and tests before reuse \cite{nephosrepo}. Three things change: providers target Strata's node API instead of Proxmox, the store moves from PostgreSQL to SQLite (Section~\ref{sec:store}), and the Next.js dashboard becomes a static export (D-100).
+
+\keeptxt{32pt}
+\subsection{Dashboard}
+The dashboard stays in Next.js, built as a static export that Nephos's Rust API serves on the same address; there is no separate Next.js server (D-100). Dashboard and API ship as one thing and always run the same version, cookies work without cross-origin setup, and a failover has nothing extra to move. Proxmox and Rancher serve their dashboards the same way, from their own backend. Before serving a dashboard page, axum checks the session cookie and redirects to sign-in, and the API still checks the session on every call. A static export gives up Next.js's API routes, server actions, middleware and per-request server rendering, image optimization (images are set to unoptimized) and the redirects and rewrites in \code{next.config}. Pages with a dynamic route, such as a VM's page, read the ID in the browser. Nephos stores every timestamp in UTC, and the dashboard shows times in each user's preferred time zone, a per-user setting (D-111). Until a user sets one, the dashboard uses the browser's time zone (A-2).
+
+\keeptxt{32pt}
+\subsection{Store}\label{sec:store}\nobreak
+Nephos keeps its desired state in SQLite (H-23). It has no Raft of its own (D-54) and runs on the leader's node (D-55), so every control node keeps a copy of its database, written through Strata's Raft log (D-61). Nephos hands each write to Strata as a Raft entry, and the leader replicates it. Once a majority of control nodes has the entry on disk, it is committed, and every control node applies it to its own copy. Reads stay local. Each entry is tagged with its owner, either Strata's cluster state or Nephos data, so each side applies only its own entries. Strata and Nephos maintain separate snapshot files. Compaction retains the log needed by both active stores. For OpenRaft snapshot installation, build a restore point covering both stores and membership through the advertised log index. In standalone mode only Strata state and membership are needed. The store sits behind one Rust trait, with each backend's settings in its own config, so a PostgreSQL backend can be added later (D-79).
+
+\begin{figbox}[a]
+\begin{tikzpicture}[x=1mm,y=1mm,every node/.append style={minimum height=11mm,minimum width=28mm},lb/.style={lbl,minimum height=0pt,minimum width=0pt}]
+\node[nep] (nep) at (0,0) {\textbf{Nephos}\\[-1pt]{\scriptsize on the leader (D-55)}};
+\node[dec] (s1) at (46,0) {\textbf{Strata, leader}\\[-1pt]{\scriptsize Raft log}};
+\node[dec] (s2) at (90,0) {\textbf{Strata}\\[-1pt]{\scriptsize voter}};
+\node[dec] (s3) at (130,0) {\textbf{Strata}\\[-1pt]{\scriptsize voter}};
+\foreach \i/\x in {1/46,2/90,3/130}{\node[nep] (q\i) at (\x,-30) {\textbf{SQLite copy}\\[-1pt]{\scriptsize Nephos data}};
+  \draw[arw] (s\i) -- node[lb,right=1mm,align=left]{apply\\after commit} (q\i);}
+\draw[arw,draw=ordC] (nep) -- node[lb,above=6.5mm,align=center]{write as a Raft entry,\\tagged ``Nephos''} (s1);
+\draw[arw,draw=raftC] (s1) -- node[lb,below=1mm,align=center]{replicate} (s2);
+\draw[arw,draw=raftC] (s1.north) -- ++(0,7) -| node[lb,pos=.3,above=.5mm]{replicate} (s3.north);
+\draw[arw] (nep.south) |- node[lb,pos=.75,above=.5mm]{reads stay local} (q1.west);
+\end{tikzpicture}
+\figcap{\label{fig:dbwrite}Nephos's database through Strata's Raft log (D-61). A write is committed once a majority of control nodes has it on disk, and then every control node applies it to its own copy. Entries are tagged by owner, either Strata cluster state or Nephos data. Each side applies its own entries. A snapshot install restores all active state and the membership at its advertised index.}
+\end{figbox}
+
+\textbf{Why SQLite fits.} SQLite allows one writer at a time with unlimited readers \cite{sqlitewhen}, and the control plane writes only a few times per second. It stops fitting with many concurrent writers or heavy reporting. Incus takes the same approach with Cowsql, a replicated SQLite \cite{incusdb}.
+
+{\small
+\begin{tabularx}{\textwidth}{@{}p{58mm}Y@{}}
+\toprule
+PostgreSQL feature used today & SQLite replacement \\
+\midrule
+Job queue: \code{FOR UPDATE SKIP LOCKED} & a plain jobs table (D-81); a worker claims a job with \code{UPDATE \dots\ RETURNING} inside \code{BEGIN IMMEDIATE} (D-105) \\
+Advisory locks & lock rows in the store (D-81) \\
+\code{LISTEN}/\code{NOTIFY} & an in-process \code{tokio} broadcast channel (D-84) \\
+\code{JSONB}, \code{CIDR}/\code{INET} columns & \code{TEXT}, checked in Rust (D-86) \\
+\bottomrule
+\end{tabularx}}
+
+\keeptxt{32pt}
+\subsection{Monitoring}
+Monitoring is self-contained (H-41): Strata reports, Nephos keeps the history, and the dashboard draws its own charts, with no Grafana or Prometheus. Retention is a lighter version of AWS CloudWatch, which keeps 1-minute points for 15 days, 5-minute points for 63 days and 1-hour points for 455 days \cite{cw}.
+
+{\small
+\begin{tabularx}{\textwidth}{@{}lYY@{}}
+\toprule
+Tier & Nephos v1 (defaults, configurable) & AWS CloudWatch \cite{cw} \\
+\midrule
+Full detail & 7 days & 15 days at 1 minute \\
+Hourly averages & 1 year & 455 days \\
+\bottomrule
+\end{tabularx}}
+
+With a 10\,s sample, one series holds
+\[
+\underbrace{\tfrac{7 \times 86\,400}{10}}_{\text{full detail}} + \underbrace{365 \times 24}_{\text{hourly}} = 60\,480 + 8\,760 = 69\,240 \text{ points}
+\]
+at most, about 1.1\,MB at 16 bytes per point \est. A node with 20 VMs and 3 metrics each needs about 66\,MB.
+
+\keeptxt{32pt}
+\subsection{Alerts and notifications}
+Nephos raises an alert when something breaks, such as a node going down, a thin pool filling up or a VM crashing (H-48). Alerts go out through \textbf{notification providers}. v1 ships one, the dashboard's notification bell (D-21). SMTP email, Discord, ntfy and generic webhooks plug in later as more providers, with no change to the core (H-48).
+
+Nephos writes every notification once to an outbox table in its store (D-23). Each enabled provider reads new rows and marks them as sent. Delivery is at least once, and nothing is lost in a failover, because the store is on every control node (D-61). Each alert gets one delivery row per provider, with retries, and after Nephos restarts or moves to a new leader, the bell catches up from the last ID it saw (D-73). Each provider implements one Rust trait, \code{send()}, and its settings (SMTP server, webhook URL, ntfy topic) live in per-provider config (D-82).
+\begin{figbox}
+\begin{tikzpicture}[x=1mm,y=1mm,every node/.append style={minimum height=11mm,minimum width=32mm},lb/.style={lbl,minimum height=0pt,minimum width=0pt}]
+\node[nep] (eng) at (0,0)    {\textbf{Nephos engine}\\[-1pt]{\scriptsize node down, pool full,}\\[-2pt]{\scriptsize VM crashed}};
+\node[dec] (out) at (50,0)   {\textbf{Outbox table}\\[-1pt]{\scriptsize in SQLite}};
+\node[dec] (raf) at (100,0)   {\textbf{Strata's Raft log}\\[-1pt]{\scriptsize on every control node (D-61)}};
+\node[dec] (bel) at (26,-28)  {\textbf{Bell provider}\\[-1pt]{\scriptsize built in, SSE, live}};
+\node[prop] (eml) at (74,-28) {\textbf{More providers}, later\\[-1pt]{\scriptsize SMTP $\cdot$ Discord $\cdot$ ntfy $\cdot$ webhook}};
+\draw[arw] (eng) -- node[lb,above=1mm,fill=none]{write} (out);
+\draw[arw] (out) -- node[lb,above=1mm,fill=none]{commit} (raf);
+\draw[arw] (out.south) -- (50,-13) -| (bel.north);
+\draw[parw] (50,-13) -| (eml.north);
+\node[lb,anchor=west] at (51.5,-9) {read new rows};
+\end{tikzpicture}
+\figcap{\label{fig:outbox}Nephos writes once, and every provider reads the same outbox. The store is written through Strata's Raft log (D-61). v1 ships only the bell (H-48).}
+\end{figbox}
+
+\keeptxt{32pt}
+\subsection{Audit log}
+The audit log records who created, changed or deleted what, and when (H-44). It lives in Nephos's store, shows in the dashboard, and is replicated with the rest of the store through Strata's Raft log (D-61).
+
+\keeptxt{32pt}
+\subsection{API tokens}
+API tokens come in MVP 3, with the Nephos CLI and IAM accounts; MVP 1 users sign in through the dashboard (D-106). Each token belongs to one user, can be limited to one project, and can be revoked at any time (H-42). The Nephos CLI signs in once and keeps a token (D-64, Figure~\ref{fig:tokenstate}).
+% =====================================================================
+\keepblk{82pt}
+\sect{green!45!black}{Networking}\label{sec:net}\nobreak
+
+\keepblk{32pt}
+\subsection{Services}
+\begin{figbox}[a]
+\begin{tikzpicture}[x=1mm,y=1mm,every node/.style={minimum width=46mm}]
+\foreach \x/\a/\b/\c/\d in {
+  0/{\textbf{Orb}\\VM}/{\textbf{Spark}\\microVM}/{\textbf{Cube}\\container}/{\textbf{Size}\\\code{n1.small}, custom},
+  56/{\textbf{VPC, subnet}\\private range}/{\textbf{Security group}\\firewall rules}/{\textbf{Pseudo public IP}\\from the home LAN}/{\textbf{Virtual IP, DNS}\\moves between VMs},
+  112/{\textbf{Volume}\\block disk}/{\textbf{Snapshot}\\copy-on-write}/{\textbf{Image}\\base for linked clones}/{\textbf{Device}\\GPU or other PCI}}{
+  \node[dec] (r1\x) at (\x,0)   {\a};
+  \node[dec] (r2\x) at (\x,-13) {\b};
+  \node[dec] (r3\x) at (\x,-26) {\c};
+  \node[dec] (r4\x) at (\x,-39) {\d};
+}
+\node[grp,minimum width=0,fit=(r10)(r40),label={[glab,minimum width=0]above:{Compute}}] {};
+\node[grp,minimum width=0,fit=(r156)(r456),label={[glab,minimum width=0]above:{Network}}] {};
+\node[grp,minimum width=0,fit=(r1112)(r4112),label={[glab,minimum width=0]above:{Storage and devices}}] {};
+\end{tikzpicture}
+\figcap{What a user can create. Compute resources get fun names (D-24), and the rest get plain names (D-25, D-27).}
+\end{figbox}
+
+\keeptxt{32pt}
+\subsection{VPC model}
+\begin{itemize}
+  \item \textbf{One owner, shareable} (H-17). A VPC belongs to one host project, which holds its range, quotas and delete rights. It can be shared into other projects, which place VMs in its subnets, like GCP Shared VPC \cite{gcpshared} and AWS VPC sharing \cite{awsshare}.
+  \item \textbf{Reserved ranges} (H-13). A configurable list of ranges that VPCs must never use: the home LAN, Tailscale's 100.64.0.0/10 \cite{tsaddr,rfc6598}, the pseudo public IP pools and anything else. Nephos rejects a VPC or subnet that touches one; a VPC already inside a range that is reserved later is marked \emph{in conflict} and keeps running.
+  \item \textbf{Suggested range} (H-15). Let $S$ be the reserved ranges plus every VPC the user can see (their own and those shared to them). Nephos suggests a range $r$ with $r \cap s = \varnothing$ for all $s \in S$. The user may type their own; VPCs may overlap each other because they are isolated.
+  \item \textbf{Default VPC} (H-16). The first VM in a project without a VPC creates one: a /16 from a suggested range, one /24 subnet and NAT to the internet. AWS gives each account a ready default VPC in the same spirit \cite{awsdefvpc}.
+  \item \textbf{Peering} (MVP 2, H-14). Peering works only between VPCs whose ranges don't overlap, as in AWS \cite{awspeer}. Strata builds it by leaking routes between the two VRFs on each node. A PrivateLink-style endpoint for overlapping VPCs is parked.
+  \item \textbf{No footprint until used} (H-24). A VPC with no workloads is only a record. A node gets that VPC's config while it hosts one of its workloads.
+\end{itemize}
+
+\keepblk{32pt}
+\subsection{Data plane}
+\begin{figbox}[a]
+\begin{tikzpicture}[x=1mm,y=1mm,every node/.append style={minimum height=9mm}]
+\node[nep,minimum width=78mm] (nep) at (80,26) {\textbf{Nephos}\\[-1pt]{\scriptsize VPC config: VMs, MACs, nodes, names, rules}\\[-2pt]{\scriptsize sent through the leader's Strata, only to nodes that host the VPC (H-24, D-65)}};
+\node[dec,minimum width=56mm] (b1) at (28,0)   {\textbf{VPC bridge} + VXLAN (VNI 101)};
+\node[dec,minimum width=22mm] (o1) at (12,-15) {\textbf{Orb}\\[-1pt]{\scriptsize 10.0.0.5}};
+\node[dec,minimum width=28mm] (g1) at (42,-15){\textbf{VPC gateway}\\[-1pt]{\scriptsize NAT, DHCP, DNS}};
+\node[grp,fit=(b1)(o1)(g1),inner sep=3pt,label={[glab]above left:Node 1}] (n1) {};
+\node[dec,minimum width=56mm] (b2) at (132,0)   {\textbf{VPC bridge} + VXLAN (VNI 101)};
+\node[dec,minimum width=28mm] (g2) at (118,-15){\textbf{VPC gateway}\\[-1pt]{\scriptsize NAT, DHCP, DNS}};
+\node[dec,minimum width=22mm] (o2) at (148,-15) {\textbf{Orb}\\[-1pt]{\scriptsize 10.0.0.6}};
+\node[grp,fit=(b2)(o2)(g2),inner sep=3pt,label={[glab]above right:Node 2}] (n2) {};
+\draw[black!70,line width=.6pt] (o1.north) -- (o1.north|-b1.south);
+\draw[black!70,line width=.6pt] (g1.north) -- (g1.north|-b1.south);
+\draw[black!70,line width=.6pt] (o2.north) -- (o2.north|-b2.south);
+\draw[black!70,line width=.6pt] (g2.north) -- (g2.north|-b2.south);
+\draw[arw,{Latex[length=2.3mm,width=1.7mm]}-{Latex[length=2.3mm,width=1.7mm]}] (b1.east) -- node[lbl,below=1.5mm,align=center,fill=none]{VXLAN, UDP 4789,\\one home link (H-12)} (b2.west);
+\draw[arw] (nep.west) -| (b1.north);
+\draw[arw] (nep.east) -| (b2.north);
+\node[ext,minimum width=36mm] (lan) at (80,-34) {Home LAN / internet};
+\draw[arw] (g1.south) |- node[lbl,pos=.75,above=.5mm]{NAT out} (lan.west);
+\draw[arw] (g2.south) |- (lan.east);
+\node[lbl,minimum height=0pt] at (80,-17) {same gateway IP + MAC};
+\node[lbl,minimum height=0pt] at (80,-21) {on every node};
+\end{tikzpicture}
+\figcap{\label{fig:vpcnet}Each VPC is its own VXLAN segment. Strata turns the pushed config into bridge forwarding (FDB) and neighbor entries itself \cite{bridge8}, so EVPN is not needed (D-40). Each node runs the VPC's gateway for its own VMs (D-43).}
+\end{figbox}
+
+{\small
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{20mm}Y>{\raggedright\arraybackslash}p{22mm}@{}}
+\toprule
+Part & Choice & IDs \\
+\midrule
+Overlay & one VXLAN segment per VPC; a 24-bit VNI gives $2^{24} \approx 16.7$ million segments \cite{rfc7348} & D-40 \\
+Forwarding & no EVPN: Strata writes FDB and neighbor entries from the VPC config in its local spec & D-40, H-10, H-24 \\
+Gateway & a namespace per VPC on every node (nftables NAT, DHCP, DNS), serving only that node's VMs; no single point of failure and no extra hop & D-43 \\
+Link & one inter-node link without redundancy; if it drops, each side of a split VPC keeps working locally & H-12 \\
+\bottomrule
+\end{tabularx}}
+
+\textbf{MTU} (D-41, D-45). VXLAN wraps each guest frame in outer IP (20 bytes), UDP (8) and VXLAN (8) headers, and the guest's own Ethernet header (14 bytes) travels inside \cite{rfc7348}. VTEPs must not fragment \cite{rfc7348}, so the guest MTU on a 1500-byte underlay is
+\[
+\text{MTU}_{\text{VM}} = 1500 - (20 + 8 + 8 + 14) = 1450 \quad\text{(IPv4 underlay; IPv6 adds 20 more).}
+\]
+With a 9000-byte underlay, VMs keep an MTU of 1500. The underlay MTU is a cluster setting: DHCP gives VMs the right value, and a full-size don't-fragment ping on join catches a wrong setting.
+
+\textbf{Why no EVPN.} Nephos already knows every VM, MAC and node and pushes them as VPC config, so EVPN \cite{rfc7432,rfc8365} would only add BGP as a second source of truth.
+
+{\small
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{26mm}YY@{}}
+\toprule
+ & \cellcolor{accent!8}\textbf{Strata writes FDB} (pick) & EVPN over BGP (FRR) \\
+\midrule
+Source of truth & \cellcolor{accent!8}Nephos's VPC config, one copy & BGP routes that must agree with Nephos \\
+On every node & \cellcolor{accent!8}nothing extra; Strata sets entries over netlink & FRR daemon and BGP sessions \\
+Payoff at 1--20 nodes & \cellcolor{accent!8}enough & little; EVPN is built for many racks \\
+Debugging & \cellcolor{accent!8}local spec + \code{bridge fdb} & BGP state, route types, FRR config \\
+\bottomrule
+\end{tabularx}}
+
+\textbf{What we give up:} switches that speak EVPN can't join a VPC. EVPN can still be added later beside Strata's own entries.
+
+\keeptxt{32pt}
+\subsection{Security groups}
+\begin{itemize}
+  \item \textbf{Default group} (H-18): traffic between members inside the VPC is open, all inbound traffic from outside is blocked, and all outbound traffic is open. This matches AWS's default security group \cite{awsdefsg}.
+  \item \textbf{Suggested profiles} (H-19): one click adds \code{web} (inbound TCP 80, 443) or \code{ssh} (inbound TCP 22), both from anywhere (0.0.0.0/0). Picking a profile copies its rules into the group, and the two stay unlinked, so editing the profile later never changes running VMs (D-67).
+  \item Rules are nftables sets on each node that hosts the group's VMs (D-08).
+\end{itemize}
+
+\keeptxt{32pt}
+\subsection{DNS inside a VPC}
+Each node answers DNS for its own VMs, so \code{web} resolves to its IP inside that VPC (H-43). Nephos pushes the name table with the rest of the VPC config. Each VPC has a DNS page where users add records beside the automatic ones: A, AAAA, CNAME, TXT and SRV. Every VM gets a reverse (PTR) record; MX and NS records are not supported (Figure~\ref{fig:dnsstate}).
+
+\keepblk{32pt}
+\subsection{Reaching a workload}
+\begin{figbox}[a]
+\begin{tikzpicture}[x=1mm,y=1mm]
+\node[ext,minimum width=28mm] (lan) at (0,9)   {Device on\\home LAN};
+\node[ext,minimum width=28mm] (net) at (0,-13) {Internet};
+\node[dec,minimum width=42mm] (ip)  at (46,9)  {\textbf{Pseudo public IP}\\[-1pt]{\scriptsize LAN pools, outside DHCP}};
+\node[dec,minimum width=42mm] (cf)  at (46,-13){\textbf{Cloudflare Tunnel}\\[-1pt]{\scriptsize outbound only}};
+\node[dec,minimum width=28mm] (orb) at (128,9) {\textbf{Orb}};
+\node[dec,minimum width=28mm] (cube)at (128,-13){\textbf{Cube}};
+\node[grp,fit=(orb)(cube),inner sep=6pt,label={[glab]above:{VPC subnet}}] (vpc) {};
+\draw[arw]  (lan) -- (ip);
+\draw[arw] (ip) -- node[lbl,above=1mm,fill=none]{VM's node answers ARP,\\NATs 1:1 (H-20)} (orb);
+\draw[arw]  (net) -- (cf);
+\draw[arw]  (cf) -- node[lbl,above=1mm,fill=none]{only what you expose} (cube);
+\end{tikzpicture}
+\figcap{A home lab has no real public IPs (D-26). For LAN access, a VM gets a pseudo public IP from a pool. The admin can set up several pools, for example one per home VLAN or LAN subnet, and marks one as the default (D-109). Each pool has its own subnet of any size, such as a /24 or a /16; the pool can be only part of that subnet, and the admin marks that part with a start and end address inside the subnet. Nephos allocates only from that range (D-85). Each pool also lists the nodes plugged into its network, because only those nodes can answer ARP for its addresses (D-109). A new VM gets a pseudo public IP from the default pool unless the user picks another, and it counts against the project's quota (D-89, D-88, D-109). Moving it to another VM makes that VM's node send a gratuitous ARP (H-20). For internet access, Cloudflare Tunnel, which comes in MVP 2 (D-112), needs no public IP \cite{cftun}.}
+\end{figbox}
+
+\keeptxt{32pt}
+\subsection{Virtual IPs}\label{sec:vip}\nobreak
+Virtual IPs serve keepalived and similar tools: one extra IP that moves between VMs (H-50). Each VM allowed to hold it is listed, and security rules let it through on those VMs. OpenStack does this with allowed address pairs on each port \cite{osaap}, and AWS lets you reassign a secondary private IP to another instance \cite{awsmultip}. In Nephos v1, the virtual IP is a resource of its own in the VPC, with a spec, a status and a state machine (Figure~\ref{fig:vipstate}).
+\begin{figbox}
+\begin{tikzpicture}[x=1mm,y=1mm,every node/.append style={minimum height=11mm},lb/.style={lbl,minimum height=0pt}]
+\node[dec,minimum width=26mm] (vm) at (0,0) {\textbf{VM B}\\[-1pt]{\scriptsize keepalived wins}};
+\node[dec,minimum width=34mm] (s2) at (44,0) {\textbf{Strata}\\[-1pt]{\scriptsize B's node: allowed?}};
+\node[dec,minimum width=34mm] (sx) at (94,0) {\textbf{Strata}\\[-1pt]{\scriptsize other VPC nodes}};
+\node[dec,minimum width=28mm] (tb) at (140,0) {\textbf{Traffic to B}\\[-1pt]{\scriptsize tables updated}};
+\node[nep,minimum width=56mm] (nep) at (94,-26) {\textbf{Nephos}, when up\\[-1pt]{\scriptsize records the holder, changes nothing}};
+\draw[arw] (vm) -- node[lb,above=6.5mm]{\textbf{1} gratuitous\\ARP} (s2);
+\draw[arw] (s2) -- node[lb,above=6.5mm]{\textbf{2} yes: tell\\them directly} (sx);
+\draw[arw] (sx) -- node[lb,above=6.5mm]{\textbf{3} update\\tables} (tb);
+\draw[parw] (s2.south) |- node[lb,pos=.75,above=1mm,fill=none]{\textbf{4} report later} (nep.west);
+\node[lb,anchor=north] at (70,-37) {The rule is in place ahead of time, so this works while Nephos is down, with about a 1\,s blip.};
+\end{tikzpicture}
+\figcap{\label{fig:vipmove}A virtual IP moves. The gratuitous ARP is the standard ARP announcement that refreshes stale caches \cite{rfc5227}.}
+\end{figbox}
+
+\keepblk{32pt}
+\subsection{Tunnels}
+\begin{figbox}[a]
+\begin{tikzpicture}[x=1mm,y=1mm,every node/.append style={minimum height=10mm}]
+\node[ext,minimum width=28mm] (cf_u) at (0,13) {Internet};
+\node[dec,minimum width=48mm] (cf) at (48,13) {\textbf{cloudflared}\\[-1pt]{\scriptsize one per cluster, 2 copies}};
+\node[dec,minimum width=42mm] (svc) at (124,13) {\textbf{Published hostnames}\\[-1pt]{\scriptsize selected workload ports}};
+\node[ext,minimum width=28mm] (ts_u) at (0,-13) {Your laptop};
+\node[dec,minimum width=48mm] (ts) at (48,-13) {\textbf{Tailscale subnet router}\\[-1pt]{\scriptsize one per VPC, 2 replicas}};
+\node[dec,minimum width=42mm] (va) at (124,-13) {\textbf{VPC subnet CIDR}\\[-1pt]{\scriptsize advertised directly (real CIDR)}};
+\draw[arw] (cf_u) -- (cf);
+\draw[arw] (cf) -- (svc);
+\draw[arw] (ts_u) -- (ts);
+\draw[arw] (ts) -- (va);
+\end{tikzpicture}
+\figcap{\label{fig:tunnel}Tunnels (D-44), in MVP 2: Tailscale first, then Cloudflare Tunnel (D-112). Cloudflare Tunnel runs once per cluster (two copies, admin-only). Tailscale runs one subnet router per VPC (two replicas, managed by project members; picked automatically from healthy nodes preferring VPC hosts, or pinned manually) and advertises each VPC's real CIDR directly---no 198.18.0.0/15 mapping. Overlapping CIDRs across VPCs are separated by tailnets or ACLs. Tailscale's 100.64.0.0/10 stays reserved \cite{tsaddr}.}
+\end{figbox}
+% =====================================================================
+\keeptxt{82pt}
+\sect{olive!80!black}{Compute and scheduling}\label{sec:compute}\nobreak
+
+\keeptxt{32pt}
+\subsection{Sizes}
+VM sizes work like cloud instance types and are named \code{series.size} (H-45). AWS names a type by series, generation, options and size, as in \code{c7gn.xlarge} \cite{awsitn}; GCP's N1 is its first-generation general-purpose series \cite{gcpn1}. Nephos v1 ships one series:
+{\small
+\begin{center}
+\begin{tabular}{@{}lccl@{}}
+\toprule
+Size & vCPU & RAM & \\
+\midrule
+\code{n1.small} & 1 & 1\,GB & \\
+\code{n1.medium} & 2 & 4\,GB & \\
+\code{n1.large} & 4 & 8\,GB & \\
+custom & any & any & the user enters the numbers \\
+\bottomrule
+\end{tabular}
+\end{center}}
+Admins can edit the list and add series.
+
+\keeptxt{32pt}
+\subsection{Placement}\label{sec:place}\nobreak
+For node $n$: $t_n$ CPU threads, $M_n$ RAM, $H_n$ RAM kept back for the host, $P_n$ thin-pool size, $u_n$ pool use (0 to 1). Already promised on $n$: $C_n$ vCPU, $R_n$ RAM, $D_n$ disk. A request asks for $c$ vCPU, $r$ RAM, $d$ disk and maybe a device. The host keeps back a flat amount plus a small slice for each running VM, so the reserve grows only when the node is busy (D-49):
+\[ H_n = H_0 + h\,v_n, \qquad H_0 = 1\,\text{GiB},\;\; h = 50\,\text{MiB by default, both configurable}, \]
+where $v_n$ counts the VMs running on $n$, the new one included. The nodes that fit are
+\[
+N' = \bigl\{\, n \;:\; C_n + c \le 1.5\,t_n,\;\; R_n + r \le M_n - H_n,\;\; D_n + d \le 2\,P_n,\;\; u_n < 0.9,\;\; \text{device free on } n \text{ if asked} \,\bigr\},
+\]
+limited to the nodes listed for the VM's pseudo public IP pool when it takes one (D-109).
+\begin{itemize}
+  \item \textbf{CPU} may be overcommitted 1.5 times (H-28), counted on threads (D-46). \textbf{RAM} is a hard limit (H-29). \textbf{Disk} may be promised twice the pool (H-34). All three ratios are configurable defaults.
+  \item \textbf{Node picked by the user} (H-49): Nephos accepts the pick only if the node is in $N'$. Without a pick, Nephos takes the node with the most free RAM (H-29):
+  \[ n^{*} = \arg\max_{n \in N'} \bigl(M_n - H_n - R_n\bigr). \]
+  \item \textbf{Pseudo public IP} (D-109): a VM that takes an address from a pool goes only on a node listed for that pool, and the address moves only to a VM on one of those nodes.
+  \item If $N' = \varnothing$, Nephos refuses. v1 has no VM groups or anti-affinity, and VMs running Docker Swarm and the like get no special handling (H-49).
+  \item Nephos checks the project's quota first (H-35).
+\end{itemize}
+
+\textbf{Example.} A node with 8 threads and 32\,GiB RAM takes at most $1.5 \times 8 = 12$ vCPU. Six \code{n1.medium} VMs (12 vCPU, 24\,GiB) give $H_n = 1\,\text{GiB} + 6 \times 50\,\text{MiB} \approx 1.3$\,GiB, which leaves about 6.7\,GiB of RAM free but no vCPU.
+
+\keeptxt{32pt}
+\subsection{Resizing}
+The user picks a new size (H-46). A running VM with $c$ vCPU and $r$ RAM, booted with at most $c_{\max}$ vCPU and $r_{\text{hot}}$ of hot-pluggable RAM, can grow live to $(c', r')$ only when
+\[
+c \le c' \le c_{\max} \quad\text{and}\quad r \le r' \le r + r_{\text{hot}} .
+\]
+These limits are Cloud Hypervisor's: vCPU hot-add works on x86-64 only, up to the boot-time maximum, and RAM grows through virtio-mem up to the boot-time hotplug size \cite{chhotplug,chmemory}. Growing past them requires a restart, and shrinking requires stopping the VM. Disks only grow. If the node lacks free RAM, Nephos refuses or offers a cold move to a node that has it (D-71). Strata boots each VM so that it can grow to $k$ times its vCPU and RAM without a restart, with $k = 2$ by default and configurable (D-50), so $c_{\max} = k\,c$ and $r + r_{\text{hot}} = k\,r$. A VM booted as \code{n1.medium} (2 vCPU, 4\,GiB) can grow live to 4 vCPU and 8\,GiB; growing still needs free RAM on its node (H-46).
+
+\keeptxt{32pt}
+\subsection{Quotas and projects}
+Each project can cap vCPU, RAM and disk. The default is unlimited, and Nephos refuses anything over a cap (H-35). Pseudo public IPs from every pool count against a project's quota too (D-88, D-109). An empty cap means unlimited, and 0 means none allowed (D-90). By default, anyone can create projects; an admin can turn that off with one system-wide setting (H-37). The number of projects a user creates is limited too (D-66): a system-wide default, where none means unlimited, and a limit set for a single user, which overrides the default. Only projects the user created count. A user already over a newly lowered limit keeps their projects but can't create new ones until they are under it. Nephos marks such a user \emph{over limit}, the same way it marks a VPC \emph{in conflict} (H-13), and the dashboard shows the mark to the user.
+\begin{figbox}
+\begin{tikzpicture}[x=1mm,y=1mm,every node/.append style={minimum height=10mm},lb/.style={lbl,minimum height=0pt}]
+\node[ext,minimum width=38mm] (pq) at (0,0)   {Project has a cap?};
+\node[ext,minimum width=38mm] (cd) at (0,-17) {Cluster default set?};
+\node[dec,minimum width=42mm] (o1) at (60,0)   {Limit = \textbf{project cap}};
+\node[dec,minimum width=42mm] (o2) at (60,-17) {Limit = \textbf{cluster default}};
+\node[dec,minimum width=42mm] (o3) at (60,-34) {\textbf{Unlimited}};
+\node[grp,fit=(o1)(o3),label={[glab]above:{Effective limit}}] (eff) {};
+\draw[arw] (pq) -- node[lb,above=1mm,fill=none]{yes} (o1);
+\draw[arw] (pq) -- node[lb,right=1.5mm]{no} (cd);
+\draw[arw] (cd) -- node[lb,above=1mm,fill=none]{yes} (o2);
+\draw[arw] (cd.south) |- node[lb,pos=.75,above=1mm,fill=none]{no} (o3.west);
+\node[dec,minimum width=40mm,minimum height=22mm] (chk) at (128,-17) {\textbf{Checked at create}\\[3pt]{\scriptsize vCPU, RAM, disk:}\\[-1pt]{\scriptsize over the limit is refused}};
+\draw[arw] (eff.east|-o2) -- (chk.west);
+\end{tikzpicture}
+\figcap{A project's cap wins; otherwise the cluster default applies (D-34), and with neither set, there is no limit (H-35).}
+\end{figbox}
+
+\keeptxt{32pt}
+\subsection{Device passthrough}
+GPUs and other PCI devices go to VMs through VFIO in Cloud Hypervisor (H-47). An admin marks which devices on a node can be handed out and assigns each one to a project. A VM in that project asks for the device, and placement puts the VM on that device's node. A device serves one VM at a time, and while it is attached, the VM can't move to another node (Figure~\ref{fig:devstate}). Sharing one GPU between VMs is parked.
+
+Cloud Hypervisor supports VFIO for PCI devices bound to \code{vfio-pci}, documents NVIDIA GPU passthrough, and can hot-plug devices \cite{chvfio,chhotplug}; Linux's VFIO framework gives the VM safe direct access through the IOMMU \cite{vfiok}. Live migration works only for devices that support it \cite{chmigration}, which matches ``can't move while attached''.
+
+\keeptxt{32pt}
+\subsection{CPU model}
+VMs get host CPU passthrough by default (D-42). Home-lab CPUs differ, but VMs never fail over (H-5) and moves are cold, so a guest never sees its CPU change while it runs.
+
+\keeptxt{32pt}
+\subsection{Memory on a node}\label{sec:memory}\nobreak
+The control plane's memory is protected, not reserved (D-36): no RAM sits idle for it, but nothing squeezes it out either. Strata and Nephos run with a \code{memory.low} floor, which cgroup v2 protects on a best-effort basis \cite{cgv2}, and a low OOM score.
+
+\textbf{Guest swap} (D-52). VMs boot with swap off by default, so guests don't wear out the node's SSD, and RAM is never overcommitted anyway (H-29). A user who wants swap, or zram (compressed swap in RAM), turns it on for that VM in its cloud-init user-data (D-13), with its size and \code{vm.swappiness}. Built-in zram support is parked for later (Section~\ref{sec:open}). Example user-data for a 2\,GiB swap file with swappiness 10:
+\begin{keepblock}
+{\footnotesize
+\begin{verbatim}
+#cloud-config
+swap:
+  filename: /swapfile
+  size: 2147483648        # bytes, 2 GiB
+write_files:
+  - path: /etc/sysctl.d/90-swap.conf
+    content: "vm.swappiness = 10\n"
+runcmd:
+  - [sysctl, --system]
+\end{verbatim}}
+\end{keepblock}
+\begin{figbox}
+\begin{tikzpicture}[x=1mm,y=1mm,lb/.style={lbl,minimum height=0pt},
+  seg/.style={draw,line width=.7pt,minimum height=10mm,anchor=west,font=\sffamily\footnotesize,align=center,inner sep=1pt,text=inkA}]
+\node[font=\sffamily\footnotesize\bfseries,text=inkA,anchor=east,align=right] at (-2,0) {Control +\\compute};
+\node[seg,draw=strB,fill=strF,minimum width=15mm] (s1) at (0,0) {OS +\\Strata};
+\node[seg,draw=nepB,fill=nepF,dash pattern=on 3pt off 2pt,minimum width=22mm] (n1) at (s1.east) {Nephos\\(leader only)};
+\node[seg,draw=extB,fill=extF,minimum width=16mm] (h1) at (n1.east) {headroom\\$H_n$};
+\node[seg,draw=extB,fill=white,minimum width=95mm] (v1) at (h1.east) {VMs and containers};
+\node[font=\sffamily\footnotesize\bfseries,text=inkA,anchor=east,align=right] at (-2,-18) {Compute\\node};
+\node[seg,draw=strB,fill=strF,minimum width=15mm] (s2) at (0,-18) {OS +\\Strata};
+\node[seg,draw=extB,fill=extF,minimum width=16mm] (h2) at (s2.east) {headroom\\$H_n$};
+\node[seg,draw=extB,fill=white,minimum width=117mm] (v2) at (h2.east) {VMs and containers};
+\draw[decorate,decoration={brace,amplitude=2mm},draw=inkA!80,line width=.6pt] ([yshift=1mm]s1.north west) -- ([yshift=1mm]n1.north east)
+  node[midway,above=2.5mm,lb]{\textbf{protected}: \texttt{memory.low} + low OOM score};
+\node[lb,anchor=south] at ([yshift=1mm]v1.north) {under pressure: squeezed, then OOM-killed first};
+\node[lb,anchor=north west,text width=146mm,align=left] at ([yshift=-2mm]s2.south west) {Placement counts RAM against $M_n - H_n$ (H-29). Budget for Nephos + Strata: a few hundred MB per node at most (D-72), until MVP 1 is measured (D-102).};
+\end{tikzpicture}
+\figcap{\label{fig:memory}Strata runs on every node and holds Raft on the control nodes; Nephos uses RAM only on the voter that currently leads (D-55). Under pressure, VMs give way first.}
+\end{figbox}
+
+% =====================================================================
+\keeptxt{82pt}
+\sect{brown!70!black}{Storage}\label{sec:storage}\nobreak
+
+\keeptxt{32pt}
+\subsection{Local disks, LVM thin}
+VM disks live on their home node's local disk, with no Ceph and no shared or replicated storage over the single link (H-21, D-10). The local layer is LVM thin, which uses less RAM than ZFS at home-lab scale (H-36). VM disks get their own disk or partition, separate from Strata's own data. When a node joins, the admin names that disk or partition in one setting, and Strata creates the volume group and thin pool and sizes its metadata (D-51). ZFS may come later as a second backend. Thin pools can promise more space than they have; when a pool fills, writes queue (60\,s by default) and then fail \cite{lvmthin}. So Strata watches each pool's use $u$:
+\[
+u \ge 0.8:\ \text{warn}, \qquad u \ge 0.9:\ \text{block new VMs and snapshots; running VMs keep going.}
+\]
+Warnings go out as alerts through the notification providers (H-48). Both limits are global defaults that can be overridden per pool, since one host can have several drives and pools (H-36). With disk overcommit 2, the promised total stays within $D_n \le 2\,P_n$ (H-34).
+
+\keeptxt{32pt}
+\subsection{Images and linked clones}
+\begin{itemize}
+  \item \textbf{Linked clones by default} (H-31): a VM disk is a thin copy-on-write layer over a shared base image, so it is created instantly. OpenStack Nova does the same with qcow2 backing files by default \cite{osnova}. A per-VM option makes a full clone instead, for long-lived VMs that shouldn't depend on a shared base image (D-69).
+  \item \textbf{Built as LVM thin snapshots} (D-51): each clone is a thin snapshot of a raw base-image volume and shares blocks with it \cite{lvmthin}; there are no qcow2 backing files.
+  \item \textbf{Image library} (H-32). The original is on a configured NAS or a single node. Disposable caches are separate from originals.
+  \item \textbf{No replication} (H-33): an image lives where it was uploaded, and each node caches the images its VMs use. Strata drops a cached image from a node once no VM on that node uses it (D-70). Recover a lost original by download or upload.
+  \item Distro cloud images, with cloud-init setting the hostname, SSH keys and network (D-13).
+\end{itemize}
+
+\keeptxt{32pt}
+\subsection{Image catalog and delivery (D-114, D-115)}
+\textbf{Nephos owns the catalog.} A new installation has no downloaded images. Administration $\to$ Images groups supported versions of Ubuntu Server, Debian, Rocky Linux, AlmaLinux, Fedora Cloud and Alpine Linux. Each version has its own Enable action. Show architecture, size, cloud-init support, source, checksum, support dates and download status. Custom uploads and URL imports remain available independently.
+
+\textbf{Refresh.} Fetch the signed Nephos catalog at first start, daily and on request. Verify the signature against a bundled trust key and validate the metadata before replacing the cache. On failure show the last successful refresh and continue using the cached catalog. With no cache show an empty list and offer custom import. New versions start disabled. Mark expired or withdrawn releases deprecated. Refresh never changes a downloaded image, enables a version or removes a file.
+
+\textbf{Enable one version.} Nephos pins a source and digest for the job. Strata stages the download, verifies size and SHA-256, then publishes the file atomically. Nephos offers it for new workloads only after verification. A failed download is retryable. Disable hides that version from new creates while preserving existing disks and the original. Re-enable reuses the verified file. File deletion is separate and blocked while referenced.
+
+\textbf{No NAS.} An admin may choose a healthy node with room for the file and staging. Otherwise Nephos chooses the eligible node with the most free image storage after reservations, breaking ties by node ID. Reserve space before downloading. Standalone root chooses the destination directly. Strata handles bytes and storage without distribution or lifecycle policy.
+
+\textbf{On demand.} A target uses its verified cache first. Otherwise it reads the NAS or pulls directly from the original node through \code{PeerService.ReadBlob} over mutual TLS. Resume by offset and verify the digest before creating the LVM base. If the original is offline, a verified peer cache with the same digest can serve the request. With no reachable copy, report unavailability and leave existing VMs running. Restore a lost original by explicit download or import.
+
+\subsection{Recipes}
+A recipe installs software on a new Orb, at a version the user picks when creating it (D-29). Each recipe is one file that lists the versions it can install, and today's Nephos toolchain add-ons become recipes in the same format (D-91). Nephos ships six recipes by default: Docker, Python, Node.js through nvm, Rust, Go and CUDA. When the user picks an NVIDIA GPU as the Orb's device, the CUDA recipe is ticked for them (D-110).
+
+\keeptxt{32pt}
+\subsection{Snapshots and backups}
+\textbf{Snapshots} (H-22) are copy-on-write and stay on the same disk; the user takes them and rolls back when needed. They protect against mistakes, not against a dead drive.
+
+\textbf{Backups} (H-21, H-32) are off by default, as is normal in a home lab, so if a node's disk dies, its VMs are lost. A VM can opt in to backups, which go to the backup folder. A project member turns backups on for a VM in the dashboard and sets its schedule; they are off by default (D-94). Each run is a full backup. For each disk, Strata takes an LVM thin snapshot while the VM keeps running, writes the full snapshot to one compressed file in the backup folder, then deletes the snapshot. A restore turns that file back into a disk (D-93). Strata can also copy Nephos's database, which holds users, projects and quotas, on a schedule the admin sets; this is off by default too (D-92). The backup folder is any path the admin picks: the NAS share, a USB drive or a disk on another node. A folder on the VM's own node is lost with that node. A schedule is either an interval, every $N$ days, weeks or months with $N$ picked by the member, or cron syntax for any other timing, e.g.\ \code{0 3 * * *} for 3 a.m. daily (D-92, D-94). An interval counts from when backups were turned on for that VM: turned on at 14:10 on Tuesday the 3rd, a backup every 7 days runs every Tuesday at about 14:10, and a monthly one on the 3rd of each month. That spreads backups out, so VMs don't all run at one fixed time such as Sunday at 3 a.m. (D-95). Backups that still fall together don't flood the backup folder, because a cluster-wide bandwidth limit, set by the admin, caps the total rate that backups write into it (D-96). The default is 1\,Gbit/s, and the admin can change it (D-103).
+
+\keepblk{32pt}
+\subsection{Volumes}
+\begin{figbox}[a]
+\begin{tikzpicture}[x=1mm,y=1mm]
+\node[ext,minimum width=26mm] (img)  at (0,0)    {Base image};
+\node[dec,minimum width=26mm] (root) at (52,0)   {\textbf{Root volume}};
+\node[dec,minimum width=26mm] (data) at (52,-14) {\textbf{Data volume}};
+\node[dec,minimum width=26mm] (snap) at (0,-14)  {\textbf{Snapshot}};
+\node[dec,minimum width=20mm,minimum height=24mm] (orb) at (98,-7) {\textbf{Orb}};
+\draw[arw] (img)  -- node[lbl,above=1mm]{linked clone} (root);
+\draw[arw] (root.east) -- node[lbl,above=1mm]{boot disk} (root.east-|orb.west);
+\draw[arw] (data.east) -- node[lbl,above=1mm]{attach} (data.east-|orb.west);
+\draw[arw] (data) -- node[lbl,above=1mm]{copy-on-write} (snap);
+\node[grp,fit=(img)(snap)(orb),inner sep=5pt,label={[glab]above:{Create}}] {};
+\node[dec,minimum width=26mm] (r2) at (0,-38)  {\textbf{Root volume}};
+\node[dec,minimum width=26mm] (d2) at (0,-52)  {\textbf{Data volume}};
+\node[dec,minimum width=34mm] (ro) at (49,-38) {\textbf{Deleted} by default\\option: keep};
+\node[dec,minimum width=34mm] (do) at (49,-52){\textbf{Deleted} by default\\(D-74)};
+\draw[arw]  (r2) -- (ro);
+\draw[arw]  (d2) -- (do);
+\node[grp,fit=(r2)(do)(orb.east|-do),inner sep=5pt,label={[glab]above:{When its Orb is deleted}}] {};
+\end{tikzpicture}
+\figcap{The boot disk is a volume too; it is deleted with its Orb unless you keep it (D-28). Data volumes are deleted with their Orb by default too (D-74).}
+\end{figbox}
+
+% =====================================================================
+\keepblk{82pt}
+\sect{violet!70!black}{Access and identity}\label{sec:access}\nobreak
+
+\keepblk{32pt}
+\subsection{Signing in}
+\begin{figbox}[a]
+\begin{tikzpicture}[x=1mm,y=1mm]
+\node[dec,minimum width=52mm,minimum height=13mm] (trad) at (0,18)  {\textbf{Local account} (main way in)\\[-1pt]{\footnotesize username + password, in Nephos}};
+\node[dec,minimum width=52mm,minimum height=13mm] (sso)  at (0,0)   {\textbf{SSO} (optional add-on)\\[-1pt]{\footnotesize any OIDC provider, e.g.\ Kanidm}};
+\node[dec,minimum width=52mm,minimum height=13mm] (iam)  at (0,-24) {\textbf{IAM account}, MVP 3 (D-62)\\[-1pt]{\footnotesize made inside one project}};
+\node[nep,minimum width=28mm] (user) at (56,9)  {\textbf{Nephos user}};
+\node[dec,minimum width=28mm] (tok)  at (56,-9) {API tokens\\[-1pt]{\footnotesize MVP 3 (D-106)}};
+\node[dec,minimum width=36mm] (pa)   at (120,22) {\textbf{Project A}};
+\node[dec,minimum width=36mm] (pb)   at (120,-6){\textbf{Project B}};
+\draw[arw]  (trad.east) -- (user.west);
+\draw[arw]  (sso.east)  -- (user.west);
+\draw[arw]  (user) -- node[lbl,right=1.5mm,fill=none]{per user (H-42)} (tok);
+\draw[line width=.75pt,draw=extB,dash pattern=on 3pt off 2pt] (user.east) -- (88,9);
+\draw[parw] (88,9) |- (pa.west);
+\draw[parw] (88,9) |- (pb.west);
+\node[lbl,fill=none] at (120,8) {role per project:\\owner / member / viewer (D-77)};
+\draw[arw]  (iam.east) -| node[lbl,pos=.4,above=1mm,fill=none]{only this project} (pb.south);
+\end{tikzpicture}
+\figcap{Local accounts must work without any SSO (H-30); SSO over OpenID Connect is optional, e.g.\ with Kanidm as the provider \cite{kanidm}. There are three account kinds (D-30). IAM accounts come in MVP 3, so MVP 1 has local and SSO accounts (D-62). Tokens are per user (H-42) and come in MVP 3 (D-106). OIDC is only another way to sign in: Nephos keeps users' project roles itself and never takes them from the provider's groups (D-75). In a project, a member creates, uses and deletes VMs, disks and networks; only an owner adds people or changes quotas; a viewer can only look (D-77).}
+\end{figbox}
+
+\keepblk{32pt}
+\subsection{SSH into an Orb}
+\begin{figbox}[a]
+\begin{tikzpicture}[x=1mm,y=1mm,every node/.append style={minimum height=8mm}]
+\node[dec,minimum width=40mm] (m1) at (40,18)  {\textbf{1\; Generated key}\\{\scriptsize Nephos makes a fresh pair}};
+\node[dec,minimum width=40mm] (m2) at (40,6)   {\textbf{2\; Saved public keys}\\{\scriptsize yours or a member's}};
+\node[dec,minimum width=40mm] (m3) at (40,-6)  {\textbf{3\; Pasted public key}};
+\node[dec,minimum width=40mm] (m4) at (40,-18) {\textbf{4\; Password}};
+\node[dec,minimum width=28mm] (n1) at (-3,18)  {\scriptsize private key shown once,\\\scriptsize never stored (D-76)};
+\node[dec,minimum width=28mm] (n3) at (-3,-6)  {\scriptsize used for this Orb,\\\scriptsize not saved (D-78)};
+\draw[draw=black!55,line width=.6pt] (n1) -- (m1);
+\draw[draw=black!55,line width=.6pt] (n3) -- (m3);
+\draw[decorate,decoration={brace,amplitude=2mm},line width=.6pt,draw=black!70]
+  ($(m2.north east)+(1.5,0)$) -- ($(m3.south east)+(1.5,0)$) coordinate[midway] (br);
+\node[dec,minimum width=26mm,minimum height=40mm] (ci)  at (106,0) {\textbf{cloud-init}\\at first boot};
+\node[dec,minimum width=18mm,minimum height=10mm] (orb) at (140,0) {\textbf{Orb}};
+\draw[arw] (m1.east) -- node[lbl,above=1mm]{public key} (m1.east-|ci.west);
+\draw[arw] ($(br)+(3.5,0)$) -- node[lbl,above=1mm]{both together} (br-|ci.west);
+\draw[arw] (m4.east) -- node[lbl,above=1mm]{hash only} (m4.east-|ci.west);
+\draw[arw] (ci) -- (orb);
+\end{tikzpicture}
+\figcap{Four ways into an Orb (D-31). When SSH fails, the serial console gets you in if the Orb has a console password (H-38, D-107).}
+\end{figbox}
+
+\keepblk{32pt}
+\subsection{What Nephos keeps}
+\begin{figbox}[a]
+\begin{tikzpicture}[x=1mm,y=1mm,every node/.append style={minimum width=36mm}]
+\node[dec] (k1) at (0,0)    {Saved public keys};
+\node[dec] (k2) at (0,-13)  {API tokens, audit log};
+\node[dec] (s1) at (42,0)   {Password hash\\via cloud-init};
+\node[dec] (s2) at (42,-13) {Generated public key\\via cloud-init};
+\node[dec] (v1) at (84,0)   {Plain password};
+\node[dec] (v2) at (84,-13) {Generated private key\\(D-76)};
+\node[ext] (u1) at (126,0)  {OpenBao / KMS};
+\node[ext] (u2) at (126,-13){Encrypted volumes};
+\node[grp,minimum width=0,fit=(k1)(k2),label={[glab,minimum width=0]above:{Stored by Nephos}}] {};
+\node[grp,minimum width=0,fit=(s1)(s2),label={[glab,minimum width=0]above:{Sent to the VM only}}] {};
+\node[grp,minimum width=0,fit=(v1)(v2),label={[glab,minimum width=0]above:{Never stored}}] {};
+\node[grp,minimum width=0,fit=(u1)(u2),label={[glab,minimum width=0]above:{Not used (home lab)}}] {};
+\end{tikzpicture}
+\figcap{No secret store (D-32, D-33): Nephos keeps public keys, and the password reaches the VM only as a hash.}
+\end{figbox}
+% =====================================================================
+\keeptxt{50pt}
+\sect{red!60!black}{Failure and recovery}\label{sec:ha}\nobreak
+
+There is no SLA; the goal is a home lab that recovers on its own (H-1).
+
+{\small
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{30mm}Y>{\raggedright\arraybackslash}p{19mm}@{}}
+\toprule
+Event & What happens & IDs \\
+\midrule
+Power cut, all nodes & when power returns, each node reconciles from its local spec as if nothing happened; minor file corruption in guests is accepted & H-1, H-10 \\
+Nephos down or broken & VMs keep running; \code{stratactl} still works; Nephos resends its state when it comes back & H-7, H-40 \\
+Strata restart, crash or upgrade & workloads keep running in their own units; systemd restarts Strata after a crash, and Strata reattaches to them & H-39, D-63 \\
+1 of 2 nodes dies & the survivor's VMs keep running; cluster writes stop without quorum & H-2 \\
+1 of 3+ nodes dies & quorum holds and control stays full. A voter that is down for 5 minutes (default, configurable), preferred or not, is replaced by a promoted compute node, and a preferred one takes its place back once it returns and catches up. Strata does this even while Nephos is down (D-59, D-60). If the dead node was the leader, the virtual IP and Nephos move to the new leader, which already has a copy of Nephos's data & H-3, H-23, D-54, D-55, D-59--D-61 \\
+The dead node's VMs & shown as \emph{unknown}, not stopped, and not restarted elsewhere (no VM failover, so no double start) & H-5, H-6 \\
+A node's disk dies & its VMs are lost unless they opted in to backups & H-21 \\
+The inter-node link drops & each side of a split VPC keeps working locally; cross-node traffic stops until the link returns & H-12 \\
+Delete while cut off & the delete runs the moment the node reconnects; there is no undo & H-11 \\
+Thin pool reaches 90\,\% & new VMs and snapshots are blocked; running VMs keep going & H-36 \\
+\bottomrule
+\end{tabularx}}
+
+\textbf{Why no VM failover} (H-5). RAM is never overcommitted and nodes run near full, so a survivor rarely has room. Disks are local, so there is nothing to start from. And without failover, a cut-off node can never cause two copies of one VM.
+
+\keeptxt{32pt}
+\subsection{Shared address and leader lease}
+Clients reach the cluster at one IPv4 virtual IP on the management VLAN (D-12). The leader can advertise it only if it has a live quorum lease and the node's kernel packet guard is active. Nephos runs on the same node and only accepts writes while the leadership and quorum hold (D-54, D-55, D-97).
+
+\begin{enumerate}
+  \item \textbf{Close by default.} Install a boot-persistent traffic-control guard in software on the management paths. Its eBPF classifier drops IPv4 traffic to or from the management VIP and ARP for the VIP unless an in-kernel deadline is live. Disable bypass and offload paths for this address. The classifier uses boot time including suspend \cite{bpfboottime}. Store no reusable lease across reboot. On daemon startup or planned step-down clear the permit before removing the old address. Regular node addresses remain reachable.
+  \item \textbf{Fence a new leader.} Confirm the current term with the latest committed voter set using a fresh quorum round. Wait $E$ from completion of that round before the first permit. An old-term renewal quorum must intersect the new term's quorum with a voter that has advanced its term. An old acknowledgment received late is still bounded by the old round's send time. Before changing the voter set or lease timings, stop renewals, obtain a barrier acknowledgment from the old quorum and wait the old $E$ before applying the new settings. Keep the guard closed through joint membership and reacquire under the final configuration.
+  \item \textbf{Renew or close.} Set the permit deadline to send time plus $L$ only after that round receives current-term quorum acknowledgment. Use a fresh round after the takeover wait. Ignore late replies that would produce an expired permit. Advertise the VIP and send gratuitous ARP only after opening the guard \cite{rfc5227}. If the process pauses, crashes, or loses quorum, the kernel expires the permit independently. Address cleanup can follow when the daemon runs again.
+\end{enumerate}
+
+Strata requires $L + \text{margin} < E$, with defaults 4\,s, 0.5\,s and 6\,s respectively (D-87, D-104). The margin covers the qualified bound for clock divergence and queued frames after the kernel filter. Automatic VIP service is enabled only for the supported bare-metal path after qualification. If the guard or timing assumptions fail, leave the VIP closed. Recovery outside that operating envelope requires an administrator to confirm network or power isolation of the old holder before reassigning the address. Running workloads and local Strata diagnostics remain available on reachable nodes. Dashboard requests to the VIP may time out during the handoff.
+
+\begin{figbox}
+\begin{tikzpicture}[x=1mm,y=1mm,lb/.style={lbl,minimum height=0pt}]
+\draw[arw] (0,0) -- (122,0) node[right,font=\sffamily\footnotesize,text=inkA]{time};
+\foreach \x/\t in {15/{$t_0$},55/{$t_0+L$},85/{$t_0+E$}}{\draw[black!35,dash pattern=on 2pt off 1.5pt] (\x,-1.5) -- (\x,25); \node[font=\sffamily\footnotesize,text=inkA,below] at (\x,-1.5) {\t};}
+\node[font=\sffamily\small\bfseries,text=inkA,anchor=east] at (-2,18) {Old Strata leader};
+\node[font=\sffamily\small\bfseries,text=inkA,anchor=east] at (-2,7) {Successor};
+\node[dec,minimum height=7mm,minimum width=15mm,anchor=west,inner sep=0pt] at (0,18) {\scriptsize VIP};
+\node[dec,minimum height=7mm,minimum width=40mm,anchor=west,inner sep=0pt] at (15,18) {\scriptsize holds VIP, lease running};
+\node[prop,minimum height=7mm,minimum width=65mm,anchor=west,inner sep=0pt] at (55,18) {\scriptsize no VIP; writes can't commit};
+\node[ext,minimum height=7mm,minimum width=70mm,anchor=west,inner sep=0pt] at (15,7) {\scriptsize standby before VIP takeover};
+\node[dec,minimum height=7mm,minimum width=35mm,anchor=west,inner sep=0pt] at (85,7) {\scriptsize may advertise after quorum};
+\draw[decorate,decoration={brace,amplitude=1.5mm},draw=inkA!80,line width=.6pt] (55,26) -- node[lb,above=2mm]{gap during failover} (85,26);
+\node[lb,anchor=west] at (0,26) {quorum confirmed in the new term};
+\end{tikzpicture}
+\figcap{Illustrative timing. The old kernel permit expires first. The successor waits from quorum confirmation in its term, then takes a fresh lease before advertising. $L$, $E$ and the drift margin are configurable, 4\,s, 6\,s and 0.5\,s by default (D-87).}
+\end{figbox}
+
+% =====================================================================
+\keeptxt{50pt}
+\sect{teal!65!black}{Technology choices}\label{sec:tech}\nobreak
+
+Each pick is compared with its real alternatives, with the risk it would carry for a startup (all are fine for a home lab). \emph{est.} marks my estimates.
+
+\keeptxt{32pt}
+\subsection{Hypervisor: Cloud Hypervisor}
+\textbf{Why:} one VMM for Orbs (GPU, Windows) and Sparks (fast microVMs), written in Rust on the rust-vmm crates \cite{chreadme}. Firecracker can't run Orbs; QEMU can, but it is a large C code base.
+
+{\footnotesize
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{25mm}>{\columncolor{accent!8}\raggedright\arraybackslash}XYY@{}}
+\toprule
+ & \textbf{Cloud Hypervisor} (pick) & \textbf{QEMU / KVM} & \textbf{Firecracker} \\
+\midrule
+Language & Rust & C & Rust \\
+Device model & virtio, VFIO, serial; no legacy devices \cite{chdev} & very large, emulates old PC hardware & minimal by design \cite{fcreadme} \\
+Boot, overhead & no published figure & seconds with full firmware \est & $\le$125\,ms to guest init, $\le$5\,MiB VMM overhead \cite{fcspec} \\
+GPU / PCI (VFIO) & yes \cite{chvfio} & yes, most tested & no (issue \#849) \cite{fc849} \\
+CPU, RAM hot-add & yes, within boot limits \cite{chhotplug} & yes & no \\
+Live migration & yes \cite{chmigration} & yes & no \\
+Windows guests & Windows 11, Server 2025 \cite{chreadme} & any & no; Linux only \\
+Screen console & none; serial only \cite{chdev} & VNC or SPICE & serial only \\
+Latest release & v55 \cite{chrel} & mature & steady \\
+\midrule
+Startup risk & \textbf{medium}: smaller ecosystem; no screen for Windows installs & \textbf{low} & \textbf{high} for Orbs \\
+\bottomrule
+\end{tabularx}}
+
+\keeptxt{32pt}
+\subsection{Cloud Hypervisor: verified facts}\label{sec:chfacts}\nobreak
+I checked these on 17 Dec 2026 against Cloud Hypervisor's own docs on the main branch; the latest release is v55. They are also recorded in the log's Open section.
+
+{\footnotesize
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{20mm}Y>{\raggedright\arraybackslash}p{40mm}l@{}}
+\toprule
+Feature & Finding & Effect on the design & Source \\
+\midrule
+CPU hot-add & x86-64 only; the VM boots with a max vCPU count above its boot count; the resize API adds up to that max; the guest brings CPUs online (Linux: ACPI, kernel 5.5+); live removal works & H-46 \textbf{corrected}: live growth only within boot headroom & \cite{chhotplug} \\
+RAM hot-add & virtio-mem (default; ACPI hotplug deprecated); VM boots with \code{hotplug\_size}; grows to size + hotplug size; shrinking may only partly work & H-46 \textbf{corrected}, as above & \cite{chhotplug,chmemory} \\
+qcow2 backing & supported since v34; since v51 \code{backing\_files=on|off}, default off; relative paths fixed in v53 & not used: clones are LVM thin snapshots (D-51) & \cite{chrel} \\
+Display & no emulated display, VNC or SPICE & H-38 wording \textbf{corrected}: verified, not ``appears'' & \cite{chdev} \\
+VFIO & PCI devices bound to \code{vfio-pci}; iommufd backend by default; hot-plug via add-device; NVIDIA GPUs documented; live migration only for migratable devices & H-47 unchanged; matches ``can't move while attached'' & \cite{chvfio,chhotplug,chmigration} \\
+Serial console & 16550A always present, default \code{--serial null}; can go to pty, file, Unix socket, loopback TCP (one client) or tee; virtio-console too; Linux needs \code{console=ttyS0} & H-38 unchanged & \cite{chdev,chreadme} \\
+\bottomrule
+\end{tabularx}}
+
+\keeptxt{32pt}
+\subsection{Containers: Podman}
+\textbf{Why:} Podman has no daemon and runs as root or rootless \cite{podman}; it fits systemd and uses the same images as Docker. Cubes come in MVP 2 (D-53).
+
+{\footnotesize
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{25mm}>{\columncolor{accent!8}\raggedright\arraybackslash}XYY@{}}
+\toprule
+ & \textbf{Podman} (pick) & \textbf{Docker Engine} & \textbf{containerd} \\
+\midrule
+Daemon & none & \code{dockerd} & \code{containerd} \\
+How Strata drives it & REST on a Unix socket & REST & gRPC, built for engines \\
+Startup risk & \textbf{low--medium}: its API is made for people, not engines & \textbf{low} & \textbf{low}; the fallback \\
+\bottomrule
+\end{tabularx}}
+
+\keeptxt{32pt}
+\subsection{Store: SQLite in Nephos, Raft in Strata}
+\textbf{Why:} SQL without a database server (H-23), with consensus in Strata (D-54). Nephos's SQLite is written through Strata's Raft log, with a copy on every control node (D-61).
+
+{\footnotesize
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{22mm}>{\columncolor{accent!8}\raggedright\arraybackslash}XYYY@{}}
+\toprule
+ & \textbf{SQLite} (pick) & \textbf{PostgreSQL} & \textbf{etcd} & \textbf{Cowsql / rqlite} \\
+\midrule
+Data model & SQL & SQL, richest & key--value & SQL (SQLite) \\
+Extra processes & none & server + HA tool & 3-member cluster & Cowsql: C library \cite{incusdb}; rqlite: Go server \\
+Idle RAM & a few MB \est & 100\,MB or more \est & 100\,MB or more \est & tens of MB \est \\
+Changes to Nephos & replace PG-only features (Section~\ref{sec:store}) & none & rewrite data access & same as the pick \\
+\midrule
+Startup risk & \textbf{high}: our own replication through Strata's Raft log (D-61) & \textbf{low} & \textbf{medium} & \textbf{medium}: no Rust binding \\
+\bottomrule
+\end{tabularx}}
+
+Hiqlite, SQLite replicated with openraft in Rust \cite{hiqlite}, runs its own Raft group, while D-61 puts Nephos's writes in Strata's log; I have not evaluated it.
+
+\textbf{Consensus: inside Strata} (D-54). Strata uses openraft (D-98): async Rust on tokio, embedded as a library, with storage and network plugged in as traits. 0.10 is the stable line, and its README warns that upgrades before 1.0 may break the API \cite{openraft}. raft-rs (TiKV) is more proven, but Strata would have to drive its tick loop, send its messages and save its log itself.
+
+\keeptxt{32pt}
+\subsection{Metrics: built into Nephos}
+\textbf{Why} (H-41): Strata already reads cgroups, and Nephos already has a store and a dashboard. A separate metrics stack would be one more thing to run and fail over.
+
+{\footnotesize
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{25mm}>{\columncolor{accent!8}\raggedright\arraybackslash}XYY@{}}
+\toprule
+ & \textbf{Built in} (pick) & \textbf{VictoriaMetrics} & \textbf{Prometheus + Grafana} \\
+\midrule
+Extra processes & none & one & two or more \\
+Query language & none; fixed charts & MetricsQL & PromQL \\
+Charts, alert rules & ours to build & ours to build, or Grafana & ready-made \\
+\midrule
+Startup risk & \textbf{low}: a few metrics, two tiers & \textbf{low} & \textbf{low} \\
+\bottomrule
+\end{tabularx}}
+
+\textbf{What we give up:} ad-hoc queries and ready-made dashboards. This replaces D-14's VictoriaMetrics.
+
+\keepblk{32pt}
+\subsection{Storage: LVM thin, no Ceph}
+
+\begin{keepblock}
+{\footnotesize
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{25mm}>{\columncolor{accent!8}\raggedright\arraybackslash}XYY@{}}
+\toprule
+ & \textbf{LVM thin} (pick, H-36) & \textbf{ZFS} (later, D-51) & \textbf{Ceph} (ruled out, D-10) \\
+\midrule
+Where it lives & in the kernel & out-of-tree module & user-space cluster \\
+Thin clones, snapshots & yes \cite{lvmthin} & yes, plus send/receive & yes \\
+Checksums & no & yes & yes \\
+RAM & small & ARC takes spare RAM unless capped & about 4\,GiB per disk by default \cite{cephmem} \\
+Nodes needed & 1 & 1 & 3, with a fast network advised \\
+\midrule
+Startup risk & \textbf{medium}: a full pool stalls writes, and a dead disk loses its VMs & \textbf{medium} & \textbf{high} running cost \\
+\bottomrule
+\end{tabularx}}
+\end{keepblock}
+
+\keepblk{32pt}
+\subsection{Networking, protocols and language}
+
+\begin{keepblock}
+{\footnotesize
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{17mm}>{\raggedright\arraybackslash}p{24mm}>{\raggedright\arraybackslash}p{30mm}Y>{\raggedright\arraybackslash}p{24mm}@{}}
+\toprule
+Area & Pick & Alternatives & Why & Startup risk \\
+\midrule
+Firewall & nftables & iptables, Open vSwitch, eBPF & in the kernel and Debian's default; sets hold IP lists \cite{nft} & \textbf{low} \\
+Overlay & VXLAN, entries from Strata & EVPN, Geneve, VLAN per VPC & in the kernel; one source of truth; VLAN IDs cap at 4094 & \textbf{low} \\
+Protocols & gRPC + mTLS & REST, NATS & typed and streaming, with one certificate setup \cite{grpc} & \textbf{low} \\
+Language & Rust + tokio & Go & memory-safe without a garbage collector; same as Cloud Hypervisor, today's Nephos and the Raft library (D-98) & \textbf{medium}: slower to write \\
+\bottomrule
+\end{tabularx}}
+\end{keepblock}
+
+\textbf{Biggest startup risks:} our own SQLite replication through Strata's Raft log (D-61), Cloud Hypervisor's gaps (no screen), a Raft library before 1.0 (openraft, D-98), and local-only disks. Safer fallbacks: PostgreSQL, QEMU, raft-rs and Ceph.
+% =====================================================================
+\keeptxt{50pt}
+\sect{black!70}{Decision register}\label{sec:register}\nobreak
+
+Every decision in force, grouped by area. \textbf{H-$n$} is decision $n$ in the 17 Dec log, and \textbf{D-$nn$} comes from the 15--18 Dec calls. Source: \emph{Tae} = Tae's own call; \emph{call} = proposed on a call and accepted; \emph{log} = the decision log. Earlier decisions that were later replaced are listed after the register.
+
+{\small
+\begin{xltabular}{\textwidth}{@{}lYl@{}}
+\toprule
+ID & Decision & Source \\
+\midrule
+\endhead
+\multicolumn{3}{@{}l}{\textbf{Principles and roles}} \\*[1pt]
+D-01 & The node engine is Strata, a Borg-like engine for small home labs & Tae \\
+D-02 & Keep Nephos PVE separate. Review code individually for the Strata edition (D-117) & Tae \\
+D-03 & Build only on dumb blocks; own the API; no Incus or Proxmox underneath & Tae \\
+D-04 & Debian 13 as the base OS, with a footprint below a Proxmox node & Tae \\
+D-05 & A one-node cluster works; three nodes give real fault tolerance & Tae \\
+D-68 & Designed for up to about 20 nodes, enough for a home lab; nothing breaks past that, but it is untested. Full-mesh VXLAN reaches $n(n-1)/2 = 190$ tunnel pairs at 20 nodes, 19 per node & Tae \\
+D-53 & MVP 1 runs Orbs. MVP 2 adds microVMs (Sparks) and containers (Cubes). See D-112 for networking & Tae, call \\
+D-113 & Strata boots and operates independently. Nephos requires an empty cluster. Root retains local control in both modes (H-40). & Tae \\
+D-114 & Nephos offers six distribution families, opt-in per version, with daily and manual metadata refresh. No images are preinstalled. & Tae \\
+D-116 & Stopping a VM retains its device until explicit detach or VM deletion. Recheck all reservations automatically before clearing a VPC conflict. & Tae \\
+D-117 & Use shadcn/ui in the static Next.js dashboard. Reuse only reviewed, tested Nephos code and start Strata separately. & Tae \\
+A-1 & Apply the lifecycle defaults in Section~\ref{sec:lifecycle}. & Design \\
+A-2 & Use the browser time zone until the account sets one (D-111). & Design \\
+D-115 & Prefer a configured NAS, otherwise use one eligible node with an admin override. Strata transfers verified images directly between peers. & Design \\
+D-112 & VPC peering joins MVP 2. The other MVP 2 features arrive in this order: Tailscale, Cloudflare Tunnel, Sparks, Cubes & Tae \\
+D-62 & IAM accounts per project move out of MVP 1 into MVP 3 & Tae \\
+D-64 & The Nephos CLI moves to MVP 3; \code{stratactl} stays in MVP 1 & Tae \\
+D-106 & Nephos API tokens move to MVP 3, with the Nephos CLI and IAM accounts & Tae \\
+H-1 & A power loss changes nothing: on power-up, everything reconciles to the desired state; minor file corruption in guests is accepted & log \\
+H-7 & Strata runs independently of Nephos; when Nephos is down, VMs keep running untouched & log \\
+H-8 & Upgrades go by component: Nephos is redeployed freely, and Strata upgrades one node at a time with rollback & log \\
+H-9 & When enabled, Nephos gives the orders and manages the business logic; Strata knows no users, quotas or billing, but reconciles, restarts and reports on its own node & log \\
+H-10 & Each node keeps an on-disk copy of what it should run & log \\
+H-25 & For managed resources, Nephos holds the spec, Strata reports the status, and a reconcile loop closes the gap & log \\
+H-40 & Local root retains \code{stratactl} in both modes, including during outages; Strata follows the newest order; Nephos resends its state when it comes back & log \\
+\addlinespace[3pt]
+\multicolumn{3}{@{}l}{\textbf{Cluster and failure}} \\*[1pt]
+H-2 & 2 nodes, lose one: the survivor's workloads keep running; control may become read-only & log \\
+H-3 & 3 nodes, lose one: quorum holds, full control remains & log \\
+H-4 & No witness node & log \\
+H-5 & No VM failover: VMs live on their home node only & log \\
+H-6 & A dead node's VMs show as \emph{unknown}, not stopped & log \\
+H-11 & Deletes are final, including on reconnect, with no grace period and no undo & log \\
+H-12 & One inter-node link without redundancy; a split VPC keeps working locally & log \\
+H-23 & Nephos's state lives in SQLite. Roles are automatic: a new voter starts as a learner, and a dead voter is replaced by promotion, one change at a time while quorum holds. D-54 replaces its ``Raft inside Nephos'' part (Strata runs the Raft and the promotions), and D-56 replaces its voter counts & log \\
+D-12 & One virtual IP on the management VLAN is the cluster's address; nodes keep their own IPs; no BGP. Since D-54, Strata's leader holds it & Tae, call \\
+D-38 & The leader holds the VIP on a lease shorter than the election timeout ($L<E$); the new holder sends a gratuitous ARP & Tae, call \\
+D-87 & The lease $L$, election timeout $E$ and clock-drift margin are configurable, with defaults $L=4$\,s, $E=6$\,s and 0.5\,s & Tae, call \\
+D-104 & Strata refuses to start if $L$ plus the drift margin is not below $E$, with an error that says why: two nodes could both act as leader & Tae, call \\
+D-97 & One Strata status call reports the leader, which nodes are up and whether quorum holds; Nephos checks it before a risky change, such as moving a VM, and refuses the change without quorum & Tae, call \\
+D-54 & Strata holds the clustering: Raft, membership, quorum, leader election, and the VIP and its failover, even while Nephos is down. Nephos is the cloud layer on top, with no clustering of its own. Nodes 1--3 are control + compute voters; later nodes join the cluster as compute nodes and are promoted as learners & Tae, call \\
+D-55 & When enabled, Nephos runs on the node that is Strata's leader, beside the virtual IP; when leadership moves, Nephos moves with it & Tae, call \\
+D-56 & Control nodes (Raft voters): with 1 or 2 nodes, all of them; from 3 nodes on, 3 by default, even in large clusters. The count is configurable & Tae, call \\
+D-57 & The admin can name preferred control nodes; if none are named, the first 3 to join are the control nodes. This is a preference: when the situation doesn't allow it, other nodes serve as control nodes, and Strata restores the preferred set whenever it can (D-60) & Tae, call \\
+D-58 & Each control node has a configurable leader rank; lower-ranked voters wait longer before calling an election, and when the highest-ranked voter is back and healthy, the current leader hands leadership to it & Tae, call \\
+D-59 & When a control node, preferred or not, is down for 5 minutes, Strata promotes another healthy node to control node on its own: the node is added as a non-voting learner, catches up, and is then swapped in as a voter. The 5 minutes is the default and is configurable & Tae, call \\
+D-60 & ``Preferred'' means Strata restores the preferred control nodes whenever it is possible, at any time: when a preferred node is healthy and caught up again, it gets its vote back through the same learner-then-voter change, and the stand-in is demoted & Tae, call \\
+D-61 & Nephos's SQLite is replicated through Strata's Raft log: Nephos hands each write to Strata as a Raft entry; once a majority of control nodes has it on disk, the entry is committed and every control node applies it to its own copy; reads stay local. Entries are tagged by owner (Strata cluster state or Nephos data), each side applies only its own entries and keeps its own snapshots, and the log is compacted after snapshots so it doesn't grow without bound & Tae, call \\
+D-79 & The store sits behind one Rust trait, with each backend's settings in its own config: SQLite now, PostgreSQL possible later & Tae, call \\
+D-81 & Without PostgreSQL, the job queue is a plain jobs table and locks are lock rows in the store; this works because only the leader writes & Tae, call \\
+D-105 & A worker claims a job with \code{UPDATE \dots\ RETURNING} inside \code{BEGIN IMMEDIATE}: it takes SQLite's write lock first, so two workers never claim the same job & Tae, call \\
+D-84 & PostgreSQL's \code{LISTEN}/\code{NOTIFY} becomes an in-process \code{tokio} broadcast channel; enough because only the leader writes & Tae, call \\
+D-86 & PostgreSQL's \code{JSONB} and \code{CIDR}/\code{INET} columns become \code{TEXT} in SQLite and are checked in Rust: JSON through SQLite's JSON functions, IP ranges parsed with the \code{ipnet} crate & Tae, call \\
+D-65 & Nephos sends orders only to the Strata on its own node, the leader; that Strata forwards each order to the Strata on the node that runs the workload. Nephos keeps no connections to other nodes & Tae, call \\
+D-80 & Strata nodes carry Raft messages, virtual IP moves and forwarded orders over gRPC with mutual TLS, the same stack as Nephos to Strata (D-22) & Tae, call \\
+D-98 & Strata uses openraft (async, on tokio; storage and network as traits); raft-rs is more proven but needs hand-written glue & Tae, call \\
+D-99 & Strata does NAT, VRF egress routing and the virtual IP itself; no keepalived and no separate \code{nephos-node} agent, so one election (Raft) decides who holds the virtual IP & Tae, call \\
+D-100 & The dashboard stays in Next.js as a static export served by Nephos's Rust API on the same address; no separate Next.js server; axum checks the session cookie and redirects to sign-in & Tae, call \\
+D-111 & Every timestamp is stored in UTC; the dashboard shows times in each user's preferred time zone, a per-user setting & Tae \\
+D-101 & Strata's daemon crate is \code{stratad}, since \code{strata} is taken on crates.io; Strata stays the product name & Tae, call \\
+\addlinespace[3pt]
+\multicolumn{3}{@{}l}{\textbf{Strata and runtimes}} \\*[1pt]
+D-07 & Strata runs as a systemd service, not in a container & Tae \\
+D-63 & Workloads survive a Strata restart or crash: each VM, container or microVM runs as its own process in its own systemd unit or scope, never in Strata's service cgroup, all under one \code{strata.slice} so one command stops everything (also a \code{stratactl} stop-all); containers under Podman's \code{conmon}, no daemon; nftables rules and LVM volumes stay in the kernel; systemd restarts Strata, which takes the workloads back through its reconcile loop & Tae \\
+D-08 & Cloud Hypervisor for VMs and microVMs; nftables for networking & Tae \\
+D-09 & Podman for containers & call \\
+D-13 & Distro cloud images plus cloud-init & call \\
+D-14 & Per-VM cgroups named by VM ID, which Strata reads in a loop & Tae \\
+D-16 & Two install paths: a \code{.deb} on Debian, or our own ISO with only Strata baked in & Tae \\
+D-45 & A full-size don't-fragment ping on join catches a wrong MTU & call \\
+H-38 & An always-on serial console for every VM in the dashboard, over the mTLS link; a graphical console later, if feasible & log \\
+H-39 & Restarting or upgrading Strata never touches running VMs; upgrades roll through the nodes, control + compute nodes last & log \\
+\addlinespace[3pt]
+\multicolumn{3}{@{}l}{\textbf{Nephos}} \\*[1pt]
+D-18 & Nephos is the brain: users, projects, VPCs, placement, IP addresses, firewall intent, dashboard & call \\
+D-21 & The dashboard has a notification bell & Tae \\
+D-22 & gRPC with mutual TLS between machines; REST on Unix sockets to Cloud Hypervisor and Podman; HTTPS with SSE for browsers & call \\
+D-23 & Notifications are written once to an outbox in Nephos's store; each provider reads it and marks rows sent. The store is written through Strata's Raft log (D-61) & Tae, call \\
+D-73 & The outbox keeps one delivery row per provider for each alert, with retries; after Nephos restarts or moves to a new leader, the bell catches up from the last ID it saw & Tae \\
+D-82 & Each alert provider (e.g.\ email, Discord) implements one Rust trait with a \code{send()} function and keeps its settings in its own config & Tae, call \\
+H-41 & Built-in monitoring: Strata reports CPU, RAM and disk per VM and node; Nephos keeps 7 days in full detail and 1 year of hourly averages; no Grafana or Prometheus & log \\
+H-44 & Audit log of who created, changed or deleted what, and when & log \\
+H-48 & Alerts (node down, pool nearly full, VM crashed) go through notification providers; v1 ships only the dashboard bell; SMTP, Discord, ntfy and webhooks plug in later & log, call \\
+\addlinespace[3pt]
+\multicolumn{3}{@{}l}{\textbf{Trust and access}} \\*[1pt]
+H-26 & Mutual TLS between Nephos and Strata; Strata owns the CA and token store; a node joins with a one-time token & log \\
+H-27 & Node certificates last 2 months and renew automatically; the CA lasts 10 years; removing a node revokes its certificate & log \\
+H-30 & Built-in local accounts are the main way in and work with no SSO; SSO (e.g.\ Kanidm over OIDC) is optional & log \\
+D-75 & Nephos doesn't rely on the OIDC provider for project roles: OIDC is only another way to sign in, roles and memberships are kept in Nephos, and no groups claim is mapped onto roles & Tae \\
+D-77 & Project roles: a member creates, uses and deletes VMs, disks and networks in the project but can't add people or change quotas; an owner does both; a viewer can only look & Tae, call \\
+D-30 & Three account kinds: local, SSO, and IAM accounts inside one project; IAM accounts come in MVP 3 (D-62) & Tae \\
+D-31 & SSH into an Orb: generated key, saved keys, pasted key or password & Tae \\
+D-32 & Public keys are stored; the VM password goes in as a hash and is never stored & Tae, call \\
+D-76 & When Nephos generates an SSH key pair, the private key is shown once and never stored & Tae \\
+D-78 & A pasted public key is used for that Orb only; the dashboard doesn't offer to save it & Tae, call \\
+D-107 & An optional console password, set when creating an Orb, goes in only as a hash through cloud-init and is never stored, so the serial console can log in & Tae \\
+D-108 & The Console tab warns plainly when an Orb has only SSH keys and no console password & Tae \\
+D-33 & No OpenBao, KMS or encrypted volumes for now & Tae \\
+H-42 & API tokens per user, optionally limited to one project, revocable at any time; the Nephos CLI keeps a token; both come in MVP 3 (D-64, D-106) & log \\
+\addlinespace[3pt]
+\multicolumn{3}{@{}l}{\textbf{Networking}} \\*[1pt]
+D-25 & The plain name VPC; a VPC has subnets, security groups and pseudo public IPs & Tae \\
+D-26 & No real public IPs; Cloudflare Tunnel for internet access, in MVP 2 (D-112) & Tae \\
+D-40 & One VXLAN segment per VPC; no EVPN; Strata writes FDB and neighbor entries & Tae, call \\
+D-41 & Underlay MTU is a cluster setting: 9000 keeps VMs at 1500; 1500 gives VMs 1450 & Tae, call \\
+D-43 & A gateway namespace per VPC on every node (NAT, DHCP, DNS) for its own VMs, with the same gateway IP and MAC everywhere & call \\
+D-44 & Cloudflare Tunnel per cluster and Tailscale subnet router per VPC as opt-in add-ons, each with 2 replicas (Tailscale replicas picked automatically, preferring VPC hosts, or pinned manually); Tailscale advertises each VPC's real CIDR directly (no 198.18.0.0/15 mapping); in MVP 2 (D-112) & call \\
+H-13 & Configurable reserved ranges: Nephos rejects a new VPC that overlaps one, and marks an existing one as in conflict while it keeps running & log \\
+H-14 & MVP 2 peering only for non-overlapping ranges, by route leaking between VRFs & log \\
+H-15 & Nephos suggests a free range that clashes with nothing the user can see & log \\
+H-16 & A project's first VM gets a default VPC: a /16 with one /24 subnet and outbound NAT & log \\
+H-17 & One owner project per VPC; shareable into other projects & log \\
+H-18 & Default security group: open inside the VPC, inbound blocked, outbound open & log \\
+H-19 & Suggested profiles \code{web} (80, 443) and \code{ssh} (22), source anywhere & log \\
+D-67 & Picking a security group preset copies its rules into the group; the two stay unlinked, so editing the preset later never changes running VMs & Tae \\
+H-20 & Pseudo public IPs come from a home-LAN pool outside DHCP; the VM's node answers ARP and NATs 1:1; a move sends a gratuitous ARP & log \\
+D-85 & The admin sets the pseudo public IP pool's subnet at any prefix length (e.g.\ /24 or /16); the pool can be only part of that subnet, set as a start and end address inside it, and Nephos allocates only from that range & Tae, call \\
+D-89 & A new VM gets a pseudo public IP by default & Tae, call \\
+D-109 & Several pseudo public IP pools, e.g.\ one per home VLAN or LAN subnet, each set as in D-85, with one marked as the default; the admin selects one existing interface per serving node from Strata inventory and confirms LAN reachability. Show VLAN tags only when reported by Strata. Never infer a tag from an IP. Recheck bindings before saving and exclude offline or missing interfaces from placement, so a VM with an address from that pool runs only on those nodes; a new VM takes the default pool unless the user picks another; quota counts addresses from every pool & Tae \\
+H-24 & VPC config goes only to nodes hosting one of its VMs & log \\
+H-43 & DNS inside VPCs from each node; user records A, AAAA, CNAME, TXT, SRV; automatic PTR; no MX or NS & log \\
+H-50 & Virtual IPs are a resource of their own; nodes move them directly with a gratuitous ARP, even while Nephos is down; Nephos only records the holder & log \\
+\addlinespace[3pt]
+\multicolumn{3}{@{}l}{\textbf{Compute and scheduling}} \\*[1pt]
+D-24 & Names: Orb (VM), Spark (microVM), Cube (container) & Tae, call \\
+D-29 & Software add-ons at Orb creation: recipes at a chosen version & Tae \\
+D-91 & Each recipe is one file that lists the versions it can install; today's Nephos toolchain add-ons become recipes in the same format & Tae, call \\
+D-110 & Default recipes: Docker, Python, Node.js through nvm, Rust, Go and CUDA; CUDA is ticked when the user picks an NVIDIA GPU as the Orb's device & Tae \\
+D-34 & Quotas: a cluster-wide default, overridden per project & Tae \\
+D-36 & Control-plane memory is protected (\code{memory.low}, low OOM score), not reserved & Tae \\
+D-72 & Nephos and Strata together use a few hundred MB of RAM per node at most & Tae \\
+D-102 & No firmer RAM target for now; D-72 stays the goal until MVP 1 runs and Strata idle, Strata as a Raft voter and Nephos are measured & Tae, call \\
+D-42 & Host CPU passthrough is the default CPU model & Tae \\
+H-28 & CPU overcommit 1.5 by default & log \\
+H-29 & RAM is a hard limit with host headroom; new VMs go to the fitting node with the most free RAM & log \\
+D-49 & Host headroom: 1\,GiB plus 50\,MiB per running VM; both values configurable & Tae, call \\
+H-35 & Per-project caps on vCPU, RAM and disk, unlimited by default; Nephos refuses a request over a cap & log \\
+D-88 & Pseudo public IPs count against a project's quota & Tae, call \\
+D-90 & In a quota, an empty (unset) cap means unlimited and 0 means none allowed & Tae, call \\
+H-37 & Anyone can create projects by default; an admin can turn that off & log \\
+D-66 & A limit on projects per user, counting the projects the user created: a system-wide default, where none means unlimited, and a per-user limit that overrides it. A user over a newly lowered limit keeps their projects but can't create new ones until under it, and is marked over limit in the dashboard, like a VPC in conflict (H-13) & Tae, call \\
+H-45 & Sizes named \code{series.size}; N1: \code{n1.small} 1/1, \code{n1.medium} 2/4, \code{n1.large} 4/8 (vCPU/GB); custom sizes; admins edit the list & log \\
+H-46 & Resize: grow live within the boot headroom, otherwise restart; shrink only when stopped; disks only grow; without free RAM, refuse or offer a cold move \emph{(corrected 17 Dec)} & log \\
+D-50 & Live growth limit: each VM boots able to grow to $2\times$ its vCPU and RAM without a restart; the factor is configurable & Tae, call \\
+D-52 & Guest swap is off by default; a user turns on swap or zram per VM through cloud-init, with its size and swappiness & Tae, call \\
+H-47 & Device passthrough through VFIO; the admin marks devices and assigns each to a project; one device per VM; VMs with a device attached can't move & log \\
+H-49 & The user can pick a node at create time; no VM groups or anti-affinity & log \\
+D-71 & Moving a VM is a cold move by default: Strata stops it, the new node pulls the base image, the thin layer is shipped over, and the VM starts there; live migration comes later & Tae \\
+\addlinespace[3pt]
+\multicolumn{3}{@{}l}{\textbf{Storage}} \\*[1pt]
+D-10 & No Ceph; local storage only & Tae \\
+D-27 & Storage services: volumes, snapshots, S3-compatible object storage & call, Tae \\
+D-28 & The root volume is deleted with its Orb by default, with an option to keep it & call, Tae \\
+D-74 & Data volumes are deleted with their Orb by default & Tae \\
+H-21 & Storage is local; backups are off by default and opt-in per VM; a dead disk loses its VMs & log \\
+H-22 & Local copy-on-write snapshots on demand & log \\
+H-31 & VM disks are linked clones of a base image by default & log \\
+D-69 & A per-VM full clone option, for long-lived VMs that shouldn't depend on a shared base image & Tae \\
+H-32 & Optional NAS share for the image library and backups & log \\
+D-92 & Strata can copy Nephos's database to a folder the admin picks (e.g.\ the NAS) on a schedule the admin sets in cron syntax; off by default & Tae, call \\
+D-93 & Each VM backup writes one full compressed file per disk from an LVM thin snapshot. Strata then deletes the snapshot. Each file restores one disk & Tae, call \\
+D-94 & Project members turn on a VM's backups and set its schedule in the dashboard, as an interval or in cron syntax; off by default & Tae, call \\
+D-95 & An interval schedule, every $N$ days, weeks or months with $N$ picked by the member, counts from when backups were turned on for that VM, not from a fixed time, so backups don't all run at once & Tae, call \\
+D-96 & A cluster-wide bandwidth limit, set by the admin, caps the total rate that backups write into the backup folder; no cap on how many run in parallel & Tae, call \\
+D-103 & The cluster-wide backup bandwidth limit defaults to 1\,Gbit/s; the admin can change it & Tae, call \\
+H-33 & No image replication; each node caches the images its VMs use & log \\
+D-70 & Strata drops a cached image from a node once no VM on that node uses it & Tae \\
+H-34 & Disk overcommit 2 by default & log \\
+H-36 & LVM thin; warn at 80\,\%, block new VMs and snapshots at 90\,\%, with per-pool overrides & log \\
+D-51 & VM disks on LVM thin in their own disk or partition, apart from Strata's data; clones are thin snapshots; overcommit allowed; pool alerts through providers; at node join Strata builds the volume group and thin pool from one setting; ZFS later & Tae, call \\
+D-83 & No sparse-file fallback: LVM thin is the only disk backend until ZFS comes (D-51) & Tae, call \\
+\bottomrule
+\end{xltabular}}
+
+\keeptxt{32pt}
+\subsection{Replaced earlier decisions}
+
+{\small
+\begin{xltabular}{\textwidth}{@{}l>{\raggedright\arraybackslash}p{58mm}Yl@{}}
+\toprule
+ID & Was & Now & By \\
+\midrule
+\endhead
+D-06 & Raft embedded in Strata & Raft inside Nephos (H-23), then back in Strata (D-54) & H-23, D-54 \\*
+D-11 & LVM thin default, ZFS option, sparse-file fallback & LVM thin; ZFS later; sparse files dropped & H-36, D-51, D-83 \\
+D-14 & metrics into VictoriaMetrics & reported to Nephos, which keeps the history & H-41 \\
+D-15, D-37 & backups to the NAS; dead node restored by hand & backups off by default, opt-in per VM & H-21, H-32 \\
+D-17, D-39 & adoption by approval; Strata's CA; 1-day certificates, no revocation & join token; Strata CA; 2-month certificates, revoked & H-26, H-27 \\
+D-19, D-20 & Nephos runs once; SQLite through Strata's Raft log & Nephos's own Raft (H-23); Nephos runs on the leader's node (D-55); its SQLite again goes through Strata's Raft log, a copy on every control node (D-61) & H-23, D-54, D-55, D-61 \\
+D-22 & ``Raft included'' in Strata's gRPC & dropped (H-23); Strata has Raft again (D-54) & H-23, D-54 \\
+H-23 & voters: 5 at 7 nodes or more & 3 by default, configurable; admin may name preferred ones & D-56, D-57 \\
+D-57 & the admin's picked nodes are the control nodes & a preference; other nodes serve when needed, and Strata promotes one if a voter is down for 5 minutes & D-57, D-59 \\
+D-47, D-48 & VIP on Nephos's Raft leader; compute nodes outside Nephos's Raft & Raft, quorum, promotion and the VIP in Strata; Nephos has no clustering & D-54 \\
+D-23 & email channel for alerts & email becomes an SMTP provider, later; v1 alerts in the dashboard only & H-48 \\
+D-35 & admin grants a device to a project & same, with VFIO and placement rules & H-47 \\
+D-40 & FDB entries from Strata's Raft store & from the VPC config Nephos pushes & H-24, H-10 \\*
+D-43 & inbound port forwards follow the leader & inbound by pseudo public IP on the VM's node & H-20 \\*
+D-46 & CPU about 2:1, RAM about 1:1 & CPU 1.5, RAM hard limit, disk 2 & H-28, H-29, H-34 \\
+D-53 & MVP 1 includes IAM accounts per project & IAM accounts in MVP 3 & D-62 \\
+D-44, D-53 & tunnel add-on in MVP 1; MVP 2 is Sparks and Cubes & VPC peering and tunnels in MVP 2. Tunnels precede Sparks and Cubes & D-112 \\
+H-42 & API tokens in MVP 1 & API tokens in MVP 3 & D-106 \\
+\bottomrule
+\end{xltabular}}
+
+% =====================================================================
+\keeptxt{50pt}
+\sect{black!70}{Release acceptance}\label{sec:acceptance}\nobreak
+The following fault cases gate the first supported release. Run each case on a three-voter cluster with a compute node unless stated otherwise. The SQL checks cover the persistent constraints. The cluster cases require a running implementation and packet or RPC observations.
+
+{\small
+\begin{xltabular}{\textwidth}{@{}p{39mm}Y@{}}
+\toprule
+Fault to exercise & Required result \\
+\midrule
+\endhead
+Partition, stop or suspend the VIP holder & Observe the management VLAN from a separate host. The old holder stops accepting, sourcing and answering for the VIP by its guard deadline. A successor appears only after the quorum wait and a fresh lease. No double reply or overlapping accepted VIP traffic. \\
+Late acknowledgments, process restart, or voter replacement & Replaying a reply cannot extend an expired round. Restart begins closed. Membership and timing changes leave the guard closed until the new configuration has quorum. An unqualified kernel path never advertises. \\
+Remove a peer during transfer & Try new announcements and transfers with the removed certificate on a compute receiver. Deny them. An open transfer stops at the next window boundary. Drop the recipient's access to quorum and check the same fail-closed behaviour. \\
+Compact and recover a lagging learner & In standalone and managed mode, restore membership and all active owner data at one snapshot index, then replay only later entries. Compare resource state, the applied index and the preserved local vote. \\
+Kill power at each snapshot install step & Before the durable journal, retain the old state. After it, resume the verified bundle before reopening either store. Reject missing, truncated and corrupt parts. Repeating an accepted snapshot leaves the same state. \\
+Lose the leader after a committed write and before its reply & Retry with the same idempotency key. Return the committed result without replaying the mutation. A stale changeset base must be rejected and rebuilt. \\
+Lose a node or leader during activation & Kill the leader before and after preparation, after the last fence acknowledgment, and before and after the terminal entry. Retry the same ID. A disconnected fenced node stays fenced. Once it reconnects, it follows the committed outcome and never deletes an existing workload to pass emptiness checks. \\
+\bottomrule
+\end{xltabular}}
+
+Control-plane memory on the target hardware remains a release measurement under D-102.
+
+\keeptxt{50pt}
+\sect{black!70}{Not decided}\label{sec:open}\nobreak
+
+Nothing here is decided. The dashed boxes and arrows in the figures point to this section.
+
+\keeptxt{32pt}
+\subsection{Proposed, not confirmed}
+{\small None.\par}
+
+\keeptxt{32pt}
+\subsection{Parked}
+{\small S3-compatible object storage (D-27); load balancer per VPC; PrivateLink-style endpoints for overlapping VPCs (H-14); sharing one GPU between VMs (H-47); graphical console (H-38); live migration (D-71); VM groups and anti-affinity (H-49); alert providers beyond the dashboard bell: SMTP, Discord, ntfy, webhooks (H-48); built-in zram support for guests (D-52); ZFS as a second disk backend (D-51); an SSH bastion like GCP's browser SSH and IAP, reaching VMs through Nephos, with no MVP assigned.\par}
+
+\keeptxt{32pt}
+\subsection{Closed since the last version}
+{\small Q-1 by D-102 (no firmer RAM target yet; measure once MVP 1 runs); Q-2 by D-101 (daemon crate \code{stratad}; Strata stays the product name); Q-3 by H-2, H-4; Q-4 by D-98 (openraft); Q-5 by D-97 (one status call; no quorum, no risky change); Q-6 by H-26; Q-7 by D-92 to D-95 (database copies, snapshot files, interval or cron schedules); Q-8 by H-41; Q-9 by D-99 (NAT, VRF egress and virtual IP folded into Strata; no \code{nephos-node}); Q-10 by D-100 (Next.js static export served by the Rust API); Q-11 by H-23; Q-12 by D-73, D-79, D-81, D-82, D-84, D-86 (SQLite store and alert providers); Q-13 by D-40, D-43; Q-14 by H-20; Q-15 by D-74 (data volumes deleted by default, not kept as proposed); Q-16 by D-91 (one file per recipe, listing its versions); Q-17 by D-75, D-77 (roles kept in Nephos, member rights); Q-18 by D-76, D-78 (keys shown once, pasted keys not saved); Q-19 dropped (SSH certificates; an SSH bastion is parked instead); Q-20 by H-29; Q-21 by D-88, D-90 (pseudo public IPs count; empty cap unlimited, 0 none); Q-22 by H-5; Q-23 by H-21; Q-24 by H-23; Q-25 by D-87, D-104 (configurable lease timing; Strata refuses an unsafe config); Q-26 by D-44; Q-27 by D-45; Q-28 by D-67 (security group presets copy their rules); Q-29 by D-68 (about 20 nodes); Q-30 by D-69 (full clone option); Q-31 by D-70 (image cache cleanup); Q-32 by D-71 (cold move by default); Q-33 by D-51 (linked clones); Q-34 by D-72 (RAM budget); Q-35 by D-83 (no sparse-file fallback); Q-36 by D-49 (host headroom); Q-37 by H-48 (alert providers); Q-39 by D-50 (live growth limit); Q-40 by D-61 (Nephos's store through Strata's Raft log); Q-41 by D-55 (Nephos on the leader's node); Q-42 by D-65 (orders go through the leader's Strata); Q-43 by D-80 (gRPC with mTLS between Strata nodes); Q-44 by D-59 (5-minute wait, configurable); Q-45 by D-60 (preferred control nodes return); Q-46 by D-66 (over the limit: keep projects, no new ones, marked over limit); Q-47 by D-85 (pool as a start and end address in a subnet of any size); Q-48 by D-103 (1\,Gbit/s default backup bandwidth); Q-49 by D-105 (a worker claims a job inside \code{BEGIN IMMEDIATE}); the old assumptions on the Raft leader and on compute nodes by D-47 and D-48, both now replaced by D-54; the old A-1, Nephos on every control node, became Q-41.\par}
+
+% =====================================================================
+\Needspace*{.5\textheight}
+\colorlet{accent}{black!70}
+\renewcommand{\refname}{References}
+{\small
+\begin{thebibliography}{99}\setlength{\itemsep}{1pt}
+\raggedright
+\bibitem{openraftread} OpenRaft, \emph{Quorum-confirmed reads}, \url{https://docs.rs/openraft/0.9.25/openraft/docs/protocol/read/index.html}.
+\bibitem{bpfboottime} eBPF Docs, \emph{bpf\_ktime\_get\_boot\_ns}, \url{https://docs.ebpf.io/linux/helper-function/bpf_ktime_get_boot_ns/}.
+\bibitem{openraftlease} OpenRaft, \emph{Leader lease}, \url{https://docs.rs/openraft/0.9.25/openraft/docs/data/leader_lease/index.html}.
+\bibitem{chhotplug} Cloud Hypervisor, \emph{CPU, memory and device hot plug}, \url{https://github.com/cloud-hypervisor/cloud-hypervisor/blob/main/docs/hotplug.md}.
+\bibitem{chmemory} Cloud Hypervisor, \emph{Memory}, \url{https://github.com/cloud-hypervisor/cloud-hypervisor/blob/main/docs/memory.md}.
+\bibitem{chdev} Cloud Hypervisor, \emph{Device model}, \url{https://github.com/cloud-hypervisor/cloud-hypervisor/blob/main/docs/device_model.md}.
+\bibitem{chvfio} Cloud Hypervisor, \emph{VFIO}, \url{https://github.com/cloud-hypervisor/cloud-hypervisor/blob/main/docs/vfio.md}.
+\bibitem{chmigration} Cloud Hypervisor, \emph{Live migration}, \url{https://github.com/cloud-hypervisor/cloud-hypervisor/blob/main/docs/live_migration.md}.
+\bibitem{chrel} Cloud Hypervisor, \emph{Release notes} (v34 PR \#5573; v51 \#7685; v53 \#8196; v55), \url{https://github.com/cloud-hypervisor/cloud-hypervisor/blob/main/release-notes.md}.
+\bibitem{chreadme} Cloud Hypervisor, \emph{README}, \url{https://github.com/cloud-hypervisor/cloud-hypervisor}.
+\bibitem{fcspec} Firecracker, \emph{Specification}, \url{https://github.com/firecracker-microvm/firecracker/blob/main/SPECIFICATION.md}.
+\bibitem{fcreadme} Firecracker, \emph{README}, \url{https://github.com/firecracker-microvm/firecracker}.
+\bibitem{fc849} Firecracker issue \#849, \emph{GPU support}, \url{https://github.com/firecracker-microvm/firecracker/issues/849}.
+\bibitem{vfiok} Linux kernel, \emph{VFIO: Virtual Function I/O}, \url{https://docs.kernel.org/driver-api/vfio.html}.
+\bibitem{cgv2} Linux kernel, \emph{Control Group v2}, \url{https://docs.kernel.org/admin-guide/cgroup-v2.html}.
+\bibitem{lvmthin} \emph{lvmthin(7)}, \url{https://man7.org/linux/man-pages/man7/lvmthin.7.html}.
+\bibitem{bridge8} \emph{bridge(8)}, \url{https://man7.org/linux/man-pages/man8/bridge.8.html}.
+\bibitem{nft} nftables wiki, \url{https://wiki.nftables.org/wiki-nftables/index.php/Main_Page}.
+\bibitem{podman} Podman documentation, \url{https://docs.podman.io/en/latest/}.
+\bibitem{rfc7348} M.~Mahalingam et al., \emph{VXLAN}, RFC 7348, 2014, \url{https://www.rfc-editor.org/rfc/rfc7348}.
+\bibitem{rfc7432} A.~Sajassi et al., \emph{BGP MPLS-Based Ethernet VPN}, RFC 7432, 2015, \url{https://www.rfc-editor.org/rfc/rfc7432}.
+\bibitem{rfc8365} A.~Sajassi et al., \emph{A Network Virtualization Overlay Solution Using EVPN}, RFC 8365, 2018, \url{https://www.rfc-editor.org/rfc/rfc8365}.
+\bibitem{rfc6890} M.~Cotton et al., \emph{Special-Purpose IP Address Registries}, RFC 6890, 2013, \url{https://www.rfc-editor.org/rfc/rfc6890}.
+\bibitem{rfc2544} S.~Bradner, J.~McQuaid, \emph{Benchmarking Methodology for Network Interconnect Devices}, RFC 2544, 1999, \url{https://www.rfc-editor.org/rfc/rfc2544}.
+\bibitem{rfc6598} J.~Weil et al., \emph{IANA-Reserved IPv4 Prefix for Shared Address Space}, RFC 6598, 2012, \url{https://www.rfc-editor.org/rfc/rfc6598}.
+\bibitem{rfc5227} S.~Cheshire, \emph{IPv4 Address Conflict Detection}, RFC 5227, 2008, \url{https://www.rfc-editor.org/rfc/rfc5227}.
+\bibitem{raft} D.~Ongaro, J.~Ousterhout, \emph{In Search of an Understandable Consensus Algorithm}, USENIX ATC 2014, \url{https://raft.github.io/raft.pdf}.
+\bibitem{openraft} openraft README, \url{https://github.com/databendlabs/openraft}.
+\bibitem{hiqlite} Hiqlite README, \url{https://github.com/sebadob/hiqlite}.
+\bibitem{sqlitewhen} SQLite, \emph{Appropriate Uses For SQLite}, \url{https://www.sqlite.org/whentouse.html}.
+\bibitem{grpc} gRPC, \emph{Core concepts}, \url{https://grpc.io/docs/what-is-grpc/core-concepts/}.
+\bibitem{sse} WHATWG HTML, \emph{Server-sent events}, \url{https://html.spec.whatwg.org/multipage/server-sent-events.html}.
+\bibitem{borg} A.~Verma et al., \emph{Large-scale cluster management at Google with Borg}, EuroSys 2015, \url{https://research.google/pubs/large-scale-cluster-management-at-google-with-borg/}.
+\bibitem{nitro} AWS, \emph{AWS Nitro System}, \url{https://aws.amazon.com/ec2/nitro/}.
+\bibitem{cw} AWS, \emph{CloudWatch concepts: metrics retention}, \url{https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/cloudwatch_concepts.html}.
+\bibitem{awspeer} AWS, \emph{VPC peering basics}, \url{https://docs.aws.amazon.com/vpc/latest/peering/vpc-peering-basics.html}.
+\bibitem{awsdefvpc} AWS, \emph{Default VPCs}, \url{https://docs.aws.amazon.com/vpc/latest/userguide/default-vpc.html}.
+\bibitem{awsdefsg} AWS, \emph{Default security groups}, \url{https://docs.aws.amazon.com/vpc/latest/userguide/default-security-group.html}.
+\bibitem{awsshare} AWS, \emph{Share your VPC with other accounts}, \url{https://docs.aws.amazon.com/vpc/latest/userguide/vpc-sharing.html}.
+\bibitem{awsmultip} AWS, \emph{Multiple IP addresses}, \url{https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/MultipleIP.html}.
+\bibitem{awsitn} AWS, \emph{Amazon EC2 instance type naming conventions}, \url{https://docs.aws.amazon.com/ec2/latest/instancetypes/instance-type-names.html}.
+\bibitem{gcpshared} Google Cloud, \emph{Shared VPC}, \url{https://cloud.google.com/vpc/docs/shared-vpc}.
+\bibitem{gcpn1} Google Cloud, \emph{General-purpose machine family}, \url{https://cloud.google.com/compute/docs/general-purpose-machines}.
+\bibitem{osaap} OpenStack Neutron, \emph{Allowed address pairs}, \url{https://docs.openstack.org/neutron/latest/admin/config-address-pairs.html}; Red Hat OpenStack Platform 15, \emph{Networking guide}, allowed address pairs.
+\bibitem{osnova} OpenStack Nova, \emph{Configuration options} (\code{use\_cow\_images}), \url{https://docs.openstack.org/nova/latest/configuration/config.html}.
+\bibitem{tsaddr} Tailscale, \emph{IP address assignment (100.x addresses)}, \url{https://tailscale.com/kb/1015/100.x-addresses}.
+\bibitem{cftun} Cloudflare, \emph{Cloudflare Tunnel}, \url{https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/}.
+\bibitem{kanidm} Kanidm, \emph{OAuth2 and OpenID Connect}, \url{https://kanidm.github.io/kanidm/stable/integrations/oauth2.html}.
+\bibitem{incusdb} Incus, \emph{About the Incus database} (Cowsql), \url{https://linuxcontainers.org/incus/docs/main/database/}.
+\bibitem{incusauth} Incus, \emph{Authorization}, \url{https://linuxcontainers.org/incus/docs/main/authorization/}.
+\bibitem{pvereq} Proxmox, \emph{System requirements}, \url{https://pve.proxmox.com/wiki/System_Requirements}.
+\bibitem{pvequota} Proxmox Bugzilla \#1141, pool quotas, \url{https://bugzilla.proxmox.com/show_bug.cgi?id=1141}.
+\bibitem{pvepanel} PVE Panel README, \url{https://github.com/sebastianflint/pve-panel}.
+\bibitem{one} OpenNebula 7.4 documentation: key features, front-end requirements, \url{https://docs.opennebula.io/}.
+\bibitem{rke2} RKE2, \emph{Requirements}, \url{https://docs.rke2.io/install/requirements}.
+\bibitem{k3s} K3s, \emph{Requirements}, \url{https://docs.k3s.io/installation/requirements}.
+\bibitem{kubevirt} CNCF, KubeVirt graduation announcement, 10 Nov 2026, \url{https://www.cncf.io/announcements/}.
+\bibitem{ubicloud} Ubicloud README, \url{https://github.com/ubicloud/ubicloud}.
+\bibitem{microcloud} Canonical, \emph{MicroCloud requirements}, \url{https://documentation.ubuntu.com/microcloud/latest/microcloud/reference/requirements/}.
+\bibitem{harvester} Harvester v1.7, \emph{Requirements}, \url{https://docs.harvesterhci.io/v1.7/install/requirements}.
+\bibitem{xo} Vates, \emph{XenServer self-service portal}, 22 Feb 2016, \url{https://xen-orchestra.com/blog/xenserver-self-service-portal/}.
+\bibitem{cozy} Cozystack, \url{https://cozystack.io/}.
+\bibitem{osinstall} OpenStack, \emph{Installation Guide}: \emph{Overview}, \url{https://docs.openstack.org/install-guide/overview.html}; \emph{SQL database}, \url{https://docs.openstack.org/install-guide/environment-sql-database.html}; \emph{Message queue}, \url{https://docs.openstack.org/install-guide/environment-messaging.html}.
+\bibitem{systemdkill} systemd, \emph{systemd.kill} (\code{KillMode=}), \url{https://www.freedesktop.org/software/systemd/man/latest/systemd.kill.html}.
+\bibitem{incusinst} Incus, \emph{About instances}, \url{https://linuxcontainers.org/incus/docs/main/explanation/instances/}.
+\bibitem{incusovn} Incus, \emph{How to set up OVN with Incus}, \url{https://linuxcontainers.org/incus/docs/main/howto/network_ovn_setup/}.
+\bibitem{cephmem} Ceph, \emph{BlueStore configuration} (\code{osd\_memory\_target}), \url{https://docs.ceph.com/en/latest/rados/configuration/bluestore-config-ref/}.
+\bibitem{nephosrepo} Nephos repository, \url{https://github.com/suppakorn-tae/nephos}.
+\end{thebibliography}}
+
+{\footnotesize All sources read 16--17 Dec 2026.\par}
+
+\end{document}

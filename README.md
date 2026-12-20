@@ -10,12 +10,11 @@
 <p align="center">Infrastructure runtime for standalone and Nephos-managed clusters.</p>
 
 <p align="center">
-  <a href="brand/README.md">Brand assets</a> ·
-  <a href="CI.md">CI and releases</a> ·
+  <a href="docs/README.md">Documentation</a> ·
+  <a href="docs/mvp1/README.md">Roadmap</a> ·
+  <a href="AGENTS.md">Agent guide</a> ·
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
-
-[MVP 1 roadmap](docs/mvp1/README.md) · [Agent quick start](AGENTS.md)
 
 ## Development status
 

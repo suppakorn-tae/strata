@@ -6,6 +6,7 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
+BRIEFS = ROOT.parents[1]/'docs/mvp1'
 data = json.loads((ROOT/'index.json').read_text())
 repo = data['repo']
 tasks = data['tasks']
@@ -58,7 +59,7 @@ def choose(issues, count, offline=False):
 def show(k):
     c=tasks[k]
     if c['repo']!=repo: raise SystemExit('Open this task in '+c['repo'])
-    markdown=(ROOT/c['file']).read_text()
+    markdown=(BRIEFS/c['file']).read_text()
     print(markdown.split('## '+k+'\n',1)[1].split('\n## ',1)[0].strip())
 
 if __name__=='__main__':
