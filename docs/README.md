@@ -4,6 +4,7 @@
 
 ## Development
 
+- [stratactl command reference and CLI design](design/stratactl.md)
 - [Setup](../README.md#getting-started) and [contributing](../CONTRIBUTING.md)
 - [Coding standard](CODING_STANDARD.md) and [CI and releases](CI.md)
 - [Rust workspace](../crates/) and [SQLite schemas](../database/)

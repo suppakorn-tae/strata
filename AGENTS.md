@@ -47,6 +47,6 @@ Inherit exact Rust pins from the root Cargo.toml with `workspace = true` and com
 
 ## Strata
 
-Read the relevant RPC in contracts/strata/v1 and storage constraints in database/strata-node.sql and database/strata-cluster.sql. Keep standalone operation and stratactl in scope. Follow docs/CI.md for descriptor compatibility. Never invent a release tag.
+Use VM, microVM and container in Strata. Nephos owns product names. For CLI work, follow the [stratactl design](docs/design/stratactl.md). Read the relevant RPC in contracts/strata/v1 and storage constraints in database/strata-node.sql and database/strata-cluster.sql. Keep standalone operation and stratactl in scope. Follow docs/CI.md for descriptor compatibility. Never invent a release tag.
 
 `feat(daemon): validate node configuration before binding`
