@@ -33,12 +33,12 @@ def compile_contract():
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--update", action="store_true")
-    parser.add_argument("--base", type=Path)
+    parser.add_argument("--base", type=Path, action="append", default=[])
     args = parser.parse_args()
     compiled = compile_contract()
     surface(compiled)
-    if args.base:
-        compatible(Descriptor.FromString(args.base.read_bytes()), compiled)
+    for base in args.base:
+        compatible(Descriptor.FromString(base.read_bytes()), compiled)
     if args.update:
         OUTPUT.write_bytes(compiled.SerializeToString(deterministic=True))
     else:

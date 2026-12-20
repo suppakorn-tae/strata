@@ -23,15 +23,13 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - run: |
-          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          latest=$(git tag --merged HEAD --list 'v[0-9]*' --sort=-v:refname | head -1)
+          latest=$(python3 ci/stable.py "$TAG")
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends protobuf-compiler
           python3 -m venv .venv
           source .venv/bin/activate
           pip install --only-binary=:all: -r ci/requirements.txt
           if [[ -n "$latest" ]]; then
-            [[ "$TAG" != "$latest" && "$(printf '%s\n' "$TAG" "$latest" | sort -V | tail -1)" == "$TAG" ]]
             git show "$latest:contracts/strata.pb" > "$RUNNER_TEMP/released.pb"
             ci/check --base "$RUNNER_TEMP/released.pb"
           else

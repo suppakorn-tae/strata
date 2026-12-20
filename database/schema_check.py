@@ -1,9 +1,25 @@
 """Exercise the strata SQLite stores in memory."""
 import sqlite3
 import sys
+from contextlib import closing
+from tempfile import TemporaryDirectory
 from pathlib import Path
 
 HERE = Path(__file__).parent
+def check_restore(source):
+    """Restore a populated snapshot after closing the backup file."""
+    with TemporaryDirectory() as directory:
+        backup = Path(directory) / "snapshot.db"
+        with closing(sqlite3.connect(backup)) as disk:
+            source.backup(disk)
+        with closing(sqlite3.connect(backup)) as disk, closing(sqlite3.connect(":memory:")) as restored:
+            disk.backup(restored)
+            restored.execute("PRAGMA foreign_keys = ON")
+            assert restored.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+            assert restored.execute("PRAGMA foreign_key_check").fetchall() == []
+            assert list(restored.iterdump()) == list(source.iterdump())
+
+
 def U(n):  # deterministic UUID-shaped ids for the sample rows
     return f"00000000-0000-7000-9000-{n:012d}"
 
@@ -78,6 +94,7 @@ db.execute("COMMIT")
 refused("controller outage cannot reset mode", "UPDATE cluster SET management_mode='standalone', activation_id=NULL")
 good("INSERT INTO revoked_certificate VALUES (?,?,?,?)", "0a1b", U(23), T, T + 1)
 refused("removed member that still votes", "UPDATE member SET removed_at = ? WHERE node_id = ?", T, U(20))
+check_restore(db)
 assert db.execute("PRAGMA foreign_key_check").fetchall() == []
 cluster_tables = db.execute("SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").fetchone()[0]
 
@@ -130,8 +147,9 @@ refused("failed task without an error", "INSERT INTO local_task (id, kind, state
 good("INSERT INTO metric_buffer (target_kind, target_id, metric, ts, value) VALUES (?,?,?,?,?)", "workload", U(70), "cpu", T, 0.4)
 good("UPDATE spec_workload SET deleted_at = ? WHERE workload_id = ?", T, U(70))
 assert db.execute("SELECT action FROM v_reconcile_todo WHERE workload_id = ?", (U(70),)).fetchone()[0] == "destroy"
+check_restore(db)
 assert db.execute("PRAGMA foreign_key_check").fetchall() == []
 assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
 node_tables = db.execute("SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").fetchone()[0]
 
-print(f"{ok} good statements accepted, {bad} bad statements refused, foreign_key_check and integrity_check clean")
+print(f"{ok} good statements accepted, {bad} bad statements refused, foreign_key_check, integrity_check and restore clean")

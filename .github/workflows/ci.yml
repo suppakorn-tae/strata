@@ -21,24 +21,69 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - run: |
+      - name: Select checks
+        id: select
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          scope=$(python3 ci/quality.py --pr-base "$PR_BASE")
+          case "$scope" in
+            docs|full) echo "scope=$scope" >> "$GITHUB_OUTPUT" ;;
+            *) exit 1 ;;
+          esac
+      - name: Validate documentation
+        if: steps.select.outputs.scope == 'docs'
+        run: python3 ci/quality.py --docs
+      - name: Scan dependencies and licenses
+        if: steps.select.outputs.scope == 'full'
+        id: osv
+        # OSV returns a nonzero status for lower-severity findings too.
+        # The required step below rejects missing reports and blocking findings.
+        continue-on-error: true
+        uses: google/osv-scanner-action/osv-scanner-action@9bb69575e74019c2ad085a1860787043adf47ccb # v2.2.4
+        with:
+          scan-args: |-
+            --format=json
+            --output=osv-report-${{ github.run_id }}-${{ github.run_attempt }}.json
+            --all-packages
+            --recursive
+            --licenses=MIT,Apache-2.0,BSD-2-Clause,BSD-3-Clause,ISC,0BSD,Zlib,Unicode-3.0,MPL-2.0,Python-2.0,PSF-2.0,AGPL-3.0-only
+            ./
+      - name: Enforce dependency policy
+        if: steps.select.outputs.scope == 'full'
+        env:
+          SCAN_RESULT: ${{ steps.osv.outcome }}
+        run: python3 ci/osv_policy.py "osv-report-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.json" "$SCAN_RESULT"
+      - name: Check workflows and shell scripts
+        if: ${{ !cancelled() && steps.select.outputs.scope == 'full' }}
+        run: |
+          command -v shellcheck
+          GOBIN="$RUNNER_TEMP" go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.9
+          "$RUNNER_TEMP/actionlint"
+          git ls-files -z -- '*.sh' 'ci/check' 'ci/update-pin' | xargs -0 -r shellcheck
+      - name: Install verification tools
+        id: tools
+        if: ${{ !cancelled() && steps.select.outputs.scope == 'full' }}
+        run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends protobuf-compiler
           python3 -m venv .venv
           .venv/bin/pip install --only-binary=:all: -r ci/requirements.txt
-      - name: Check build, stores and contract
+      - name: Check build, stores, tools and contracts
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        shell: bash
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
         run: |
           source .venv/bin/activate
+          args=()
           if [[ "$BASE" =~ ^[0-9a-f]{40}$ && "$BASE" != 0000000000000000000000000000000000000000 ]]; then
             git show "$BASE:contracts/strata.pb" > "$RUNNER_TEMP/base.pb"
-            ci/check --base "$RUNNER_TEMP/base.pb"
-          else
-            ci/check
+            args+=(--base "$RUNNER_TEMP/base.pb")
           fi
-          tag=$(git tag --merged HEAD --list 'v[0-9]*' --sort=-v:refname | head -1)
+          tag=$(python3 ci/stable.py)
           if [[ -n "$tag" ]]; then
             git show "$tag:contracts/strata.pb" > "$RUNNER_TEMP/released.pb"
-            python3 ci/contract.py --base "$RUNNER_TEMP/released.pb"
+            args+=(--base "$RUNNER_TEMP/released.pb")
           fi
+          ci/check "${args[@]}"
