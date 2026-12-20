@@ -4,6 +4,7 @@
 
 ## Development
 
+- [Operating agents for MVP 1](https://github.com/suppakorn-tae/nephos-platform/blob/main/docs/agent-operations.md)
 - [stratactl command reference and CLI design](design/stratactl.md)
 - [Setup](../README.md#getting-started) and [contributing](../CONTRIBUTING.md)
 - [Coding standard](CODING_STANDARD.md) and [CI and releases](CI.md)
