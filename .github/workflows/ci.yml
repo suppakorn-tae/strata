@@ -34,13 +34,26 @@ jobs:
       - name: Validate documentation
         if: steps.select.outputs.scope == 'docs'
         run: python3 ci/quality.py --docs
-      - name: Review dependency changes
-        if: github.event_name == 'pull_request' && steps.select.outputs.scope == 'full'
-        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5
+      - name: Scan dependencies and licenses
+        if: steps.select.outputs.scope == 'full'
+        id: osv
+        # OSV returns a nonzero status for lower-severity findings too.
+        # The required step below rejects missing reports and blocking findings.
+        continue-on-error: true
+        uses: google/osv-scanner-action/osv-scanner-action@9bb69575e74019c2ad085a1860787043adf47ccb # v2.2.4
         with:
-          fail-on-severity: high
-          fail-on-scopes: runtime, development, unknown
-          allow-licenses: MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, 0BSD, Zlib, Unicode-3.0, MPL-2.0, Python-2.0, PSF-2.0, AGPL-3.0-only
+          scan-args: |-
+            --format=json
+            --output=osv-report-${{ github.run_id }}-${{ github.run_attempt }}.json
+            --all-packages
+            --recursive
+            --licenses=MIT,Apache-2.0,BSD-2-Clause,BSD-3-Clause,ISC,0BSD,Zlib,Unicode-3.0,MPL-2.0,Python-2.0,PSF-2.0,AGPL-3.0-only
+            ./
+      - name: Enforce dependency policy
+        if: steps.select.outputs.scope == 'full'
+        env:
+          SCAN_RESULT: ${{ steps.osv.outcome }}
+        run: python3 ci/osv_policy.py "osv-report-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.json" "$SCAN_RESULT"
       - name: Check workflows and shell scripts
         if: steps.select.outputs.scope == 'full'
         run: |
