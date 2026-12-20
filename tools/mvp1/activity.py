@@ -128,11 +128,24 @@ def prepare(field):
 
 
 def board(setup=False):
-    projects = gh('project', 'list', '--owner', OWNER, '--limit', 1000, '--format', 'json')
-    found = [p for p in projects['projects'] if p['title'] == TITLE]
+    # The owner is a user. Avoid gh project list probing organization access.
+    query = """query($login: String!, $endCursor: String) {
+      user(login:$login) {
+        projectsV2(first:100, after:$endCursor) {
+          nodes { id title closed viewerCanUpdate }
+          pageInfo { hasNextPage endCursor }
+        }
+      }
+    }"""
+    pages = gh('api', 'graphql', '--paginate', '--slurp',
+               '-f', 'query='+query, '-f', 'login='+OWNER)
+    found = [p for page in pages for p in page['data']['user']['projectsV2']['nodes']
+             if p and p['title'] == TITLE and not p['closed']]
     if len(found) != 1:
         raise SystemExit('Expected one MVP 1 Project. Check gh authentication and project scope.')
     project = found[0]
+    if not project['viewerCanUpdate']:
+        raise SystemExit('Token cannot update the MVP 1 Project.')
     fields = graphql("""query($id:ID!) { node(id:$id) { ... on ProjectV2 {
       fields(first:100) { nodes { ... on ProjectV2SingleSelectField { """ + FIELDS + """ } } }
     } } }""", id=project['id'])['node']['fields']['nodes']
