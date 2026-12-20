@@ -22,6 +22,8 @@ This bootstrap includes the Rust contract crate, Protobuf sources, compiled desc
 
 ## Getting started
 
+For local edits, run focused tests and `ci/check --quick` before committing. See [check selection](docs/CI.md#local-feedback). The setup below runs the full suite.
+
 Install the Rust toolchain in `rust-toolchain.toml`, Python 3.12+, and protoc with proto3 optional support. Set PROTOC to an absolute executable path if needed.
 
 ```sh

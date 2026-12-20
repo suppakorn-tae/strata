@@ -2,9 +2,23 @@
 
 # Nephos and Strata CI
 
+## Local feedback
+
+Run focused tests for the behavior you changed. Before committing, use `ci/check --quick`. It examines staged, unstaged and untracked files relative to HEAD. A clean checkout reports that nothing ran. For an already committed change, run the relevant test or the full suite.
+
+| Change | Quick checks |
+| --- | --- |
+| Markdown or documentation | Local Markdown links and tracked diff whitespace |
+| Planning tools | Offline picker and available plan tests |
+| Rust source in crates | Formatting and locked workspace type check |
+| SQL schema | SQLite suite and Nephos API validation where applicable |
+| Other changes, including CI, API and contracts | Full suite |
+
+Mixed edits combine checks. Quick mode defaults to one Cargo build job and one Rust test thread. Override with CARGO_BUILD_JOBS or RUST_TEST_THREADS. For a resource-limited full build, use `CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 ci/check`. Contract comparison options run only in full mode.
+
 ## Implemented checks
 
-Each repository builds independently on a hosted Ubuntu runner. Run `ci/check` locally. The `verify` job covers pull requests, merge groups, main pushes and manual checks. Superseded PR runs cancel automatically. No path filters can skip the required job. Keep checks together while the workspace is small. Split CPU-heavy builds and browser tests into parallel jobs behind a single fail-closed verify job when those targets exist.
+Each repository builds independently on a hosted Ubuntu runner. Run `ci/check --quick` locally while editing. The `verify` job covers pull requests, merge groups, main pushes and manual checks. Superseded PR runs cancel automatically. No path filters can skip the required job. Keep checks together while the workspace is small. Split CPU-heavy builds and browser tests into parallel jobs behind a single fail-closed verify job when those targets exist.
 
 | Scope | Blocking checks |
 | --- | --- |

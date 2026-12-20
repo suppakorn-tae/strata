@@ -2,6 +2,16 @@
 # Run the same repository checks locally and on pull requests.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+if [[ "${1:-}" == "--quick" ]]; then
+    if [[ $# != 1 ]]; then
+        echo "Use --quick alone. Contract options require the full suite." >&2
+        exit 2
+    fi
+    export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-1}"
+    export RUST_TEST_THREADS="${RUST_TEST_THREADS:-1}"
+    exec python3 ci/quick.py
+fi
+python3 -B ci/test_quick.py
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo test --workspace --all-features --locked
