@@ -994,11 +994,11 @@ For node $n$: $t_n$ CPU threads, $M_n$ RAM, $H_n$ RAM kept back for the host, $P
 \[ H_n = H_0 + h\,v_n, \qquad H_0 = 1\,\text{GiB},\;\; h = 50\,\text{MiB by default, both configurable}, \]
 where $v_n$ counts the VMs running on $n$, the new one included. The nodes that fit are
 \[
-N' = \bigl\{\, n \;:\; C_n + c \le 1500\,t_n,\;\; R_n + r \le M_n - H_n,\;\; D_n + d \le 2\,P_n,\;\; u_n < 0.9,\;\; \text{device free on } n \text{ if set} \,\bigr\},
+N' = \bigl\{\, n \;:\; C_n + c \le L_n,\;\; R_n + r \le M_n - H_n,\;\; D_n + d \le 2\,P_n,\;\; u_n < 0.9,\;\; \text{device free on } n \text{ if set} \,\bigr\},
 \]
 limited to the nodes listed for the VM's pseudo public IP pool when it takes one (D-109).
 \begin{itemize}
-  \item \textbf{CPU} may be overcommitted 1.5 times (H-28), counted on threads (D-46). For a configured ratio $a$, the limit is $\lfloor 1000 a t_n \rfloor$ millicores. \textbf{RAM} is a hard limit (H-29). \textbf{Disk} may be promised twice the pool (H-34). All three ratios are configurable defaults.
+  \item \textbf{CPU} may be overcommitted 1.5 times (H-28), counted on threads (D-46). Nephos subtracts the per-node host reserve $b$ (default 500 millicores) before applying the ratio $a$ (default 1.5). The admission limit is $L_n=\lfloor a\max(0,1000t_n-b)\rfloor$ millicores. A lower limit leaves existing workloads in place. \textbf{RAM} is a hard limit (H-29). \textbf{Disk} may be promised twice the pool (H-34). All three ratios are configurable defaults.
   \item \textbf{Node picked by the user} (H-49): Nephos accepts the pick only if the node is in $N'$. Without a pick, Nephos takes the node with the most free RAM (H-29):
   \[ n^{*} = \arg\max_{n \in N'} \bigl(M_n - H_n - R_n\bigr). \]
   \item \textbf{Pseudo public IP} (D-109): a VM that takes an address from a pool goes only on a node listed for that pool, and the address moves only to a VM on one of those nodes.
@@ -1006,7 +1006,7 @@ limited to the nodes listed for the VM's pseudo public IP pool when it takes one
   \item Nephos checks the project's quota first (H-35).
 \end{itemize}
 
-\textbf{Example.} A node with 8 threads and 32\,GiB RAM takes at most $1.5 \times 8 = 12$ vCPU. Six \code{n1.medium} VMs (12 vCPU, 24\,GiB) give $H_n = 1\,\text{GiB} + 6 \times 50\,\text{MiB} \approx 1.3$\,GiB, which leaves about 6.7\,GiB of RAM free but no vCPU.
+\textbf{Example.} Eight threads give $\lfloor(8000-500)\times1.5\rfloor=11250$ millicores. Five \code{n1.medium} VMs use 10000. The remaining 1250 can fit one 1-vCPU Orb and a 0.25-vCPU Spark if other constraints allow.
 
 \keeptxt{32pt}
 \subsection{Resizing}
@@ -1049,6 +1049,8 @@ VMs get host CPU passthrough by default (D-42). Home-lab CPUs differ, but VMs ne
 
 \keeptxt{32pt}
 \subsection{Memory on a node}\label{sec:memory}\nobreak
+\textbf{CPU under contention.} Three sibling cgroup v2 slices use configurable systemd \code{CPUWeight} defaults. Strata and Nephos share \code{control.slice} (300), host services use \code{system.slice} (200), and all workloads share \code{strata.slice} (100). Active siblings compete in proportion to their weights. Idle capacity stays available. Neither weights nor the placement reserve guarantee a dedicated core or a response deadline. Strata uses these defaults in standalone mode too.
+
 The control plane's memory is protected, not reserved (D-36): no RAM sits idle for it, but nothing squeezes it out either. Strata and Nephos run with a \code{memory.low} floor, which cgroup v2 protects on a best-effort basis \cite{cgv2}, and a low OOM score.
 
 \textbf{Guest swap} (D-52). VMs boot with swap off by default, so guests don't wear out the node's SSD, and RAM is never overcommitted anyway (H-29). A user who wants swap, or zram (compressed swap in RAM), turns it on for that VM in its cloud-init user-data (D-13), with its size and \code{vm.swappiness}. Built-in zram support is parked for later (Section~\ref{sec:open}). Example user-data for a 2\,GiB swap file with swappiness 10:

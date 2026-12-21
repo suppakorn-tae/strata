@@ -247,6 +247,11 @@ message NodeConfig {
   uint64 backup_bandwidth_bps = 5;   // this node's share of the cluster cap (D-96)
   repeated PublicIpPoolConfig ip_pools = 6;  // pools this node can answer ARP for (D-109)
   TunnelConfig tunnel = 7;           // MVP 2, on the nodes chosen to run it (D-44)
+  // Relative weights of sibling cgroup v2 slices. Validate 1..10000 before
+  // applying any changes. Omitted fields use the defaults below.
+  optional uint32 control_plane_cpu_weight = 8;  // control.slice, 300
+  optional uint32 system_cpu_weight = 9;         // system.slice, 200
+  optional uint32 workload_cpu_weight = 10;      // strata.slice, 100
 }
 
 message PoolThreshold {
