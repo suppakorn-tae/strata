@@ -1,0 +1,14 @@
+# Signal PR lifecycle changes without checking out code or reading project credentials.
+name: MVP 1 PR event
+on:
+  pull_request:
+    types: [opened, edited, reopened, closed, ready_for_review, converted_to_draft]
+    branches: [main]
+permissions: {}
+jobs:
+  notify:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - run: echo "Project sync runs separately on main."
