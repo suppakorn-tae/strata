@@ -148,6 +148,10 @@ refused("drop an image a disk still uses", "DELETE FROM image_cache WHERE image_
 good("INSERT INTO snapshot_lv VALUES (?,?,?,?,?)", "snap-1", U(30), U(73), None, T)
 assert {r[0] for r in db.execute("SELECT kind FROM v_activation_blocker")} == {"workload","image","cache","volume","snapshot"}
 refused("failed task without an error", "INSERT INTO local_task (id, kind, state, order_seq) VALUES (?,?,?,?)", U(100), "backup", "failed", 1)
+for metric in ("load_1m", "load_5m", "load_15m"):
+    insert_load = "INSERT INTO metric_buffer (target_kind, target_id, metric, ts, value) VALUES (?,?,?,?,?)"
+    good(insert_load, "node", U(20), metric, T, 3.21)
+    refused("load is node-only", insert_load, "workload", U(70), metric, T, 3.21)
 good("INSERT INTO metric_buffer (target_kind, target_id, metric, ts, value) VALUES (?,?,?,?,?)", "workload", U(70), "cpu", T, 0.4)
 good("UPDATE spec_workload SET deleted_at = ? WHERE workload_id = ?", T, U(70))
 assert db.execute("SELECT action FROM v_reconcile_todo WHERE workload_id = ?", (U(70),)).fetchone()[0] == "destroy"

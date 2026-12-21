@@ -1,5 +1,5 @@
 // MetricsService: CPU, RAM and disk per workload and per node, about every
-// 10 s, from cgroup v2 (H-41, D-14). No agent, no metrics database.
+// 10 s, from cgroup v2 and /proc/loadavg (H-41, D-14). No agent, no metrics database.
 //
 // Each node buffers samples in metric_buffer and pushes them to the leader
 // (PeerService.PushMetrics). The leader streams them to Nephos here. Nephos
@@ -33,6 +33,9 @@ message Sample {
   // Same names as metric_buffer and metric_series: cpu, memory, disk,
   // cpu_steal, disk_read_bytes, disk_write_bytes, disk_read_ops,
   // disk_write_ops, net_rx_bytes, net_tx_bytes and uptime.
+  // Node-only load_1m, load_5m and load_15m are the first three values in
+  // /proc/loadavg, in tasks. Omit missing samples. Disk operation counters
+  // are cumulative. Derive read and write IOPS from rates between samples.
   string metric = 3;
   int64 ts_ms = 4;               // Unix ms, UTC
   double value = 5;
