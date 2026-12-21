@@ -68,10 +68,17 @@ enum WorkloadState {
 
 // CPU and RAM a workload boots with, and how far it may grow live (D-50, H-46).
 message Resources {
-  uint32 vcpu = 1;
+  // Legacy whole counts. Convert each by checked multiplication by 1000
+  // on read. Reject mixed units. Upgrade readers before sending new fields.
+  uint32 vcpu = 1 [deprecated = true];
   uint64 ram_mib = 2;
-  uint32 max_vcpu = 3;     // c_max = k * c
+  uint32 max_vcpu = 3 [deprecated = true];
   uint64 max_ram_mib = 4;  // r + r_hot = k * r (virtio-mem hotplug size)
+
+  // All workload kinds use integer millicores (1000 = 1 vCPU).
+  // Require 0 < millivcpu <= max_millivcpu. Guest thread counts are separate.
+  uint32 millivcpu = 5;
+  uint32 max_millivcpu = 6;
 }
 
 // One disk, a thin volume in a local pool (H-21, H-31, D-51).

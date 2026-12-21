@@ -982,23 +982,23 @@ Size & vCPU & RAM & \\
 \code{n1.small} & 1 & 1\,GB & \\
 \code{n1.medium} & 2 & 4\,GB & \\
 \code{n1.large} & 4 & 8\,GB & \\
-custom & any & any & the user enters the numbers \\
+custom & 1--256 whole & any & the user enters the numbers \\
 \bottomrule
 \end{tabular}
 \end{center}}
-Admins can edit the list and add series.
+Admins can edit the list and add series. The API and stores use integer millicores (\code{millivcpu}, 1000 per vCPU). Show vCPUs in the dashboard. Nephos checks both custom and resolved catalog sizes for Orbs on create, retry and resize. Reject fractional Orbs and round boot headroom down to whole vCPUs. Sparks, Cubes and standalone Strata workloads can use any positive number of millicores. CPU budgets are separate from guest processor counts.
 
 \keeptxt{32pt}
 \subsection{Placement}\label{sec:place}\nobreak
-For node $n$: $t_n$ CPU threads, $M_n$ RAM, $H_n$ RAM kept back for the host, $P_n$ thin-pool size, $u_n$ pool use (0 to 1). Already promised on $n$: $C_n$ vCPU, $R_n$ RAM, $D_n$ disk. A request asks for $c$ vCPU, $r$ RAM, $d$ disk and maybe a device. The host keeps back a flat amount plus a small slice for each running VM, so the reserve grows only when the node is busy (D-49):
+For node $n$: $t_n$ CPU threads, $M_n$ RAM, $H_n$ RAM kept back for the host, $P_n$ thin-pool size, $u_n$ pool use (0 to 1). Already promised on $n$: $C_n$ millicores, $R_n$ RAM, $D_n$ disk. A request asks for $c$ millicores, $r$ RAM, $d$ disk and maybe a device. The host keeps back a flat amount plus a small slice for each running VM, so the reserve grows only when the node is busy (D-49):
 \[ H_n = H_0 + h\,v_n, \qquad H_0 = 1\,\text{GiB},\;\; h = 50\,\text{MiB by default, both configurable}, \]
 where $v_n$ counts the VMs running on $n$, the new one included. The nodes that fit are
 \[
-N' = \bigl\{\, n \;:\; C_n + c \le 1.5\,t_n,\;\; R_n + r \le M_n - H_n,\;\; D_n + d \le 2\,P_n,\;\; u_n < 0.9,\;\; \text{device free on } n \text{ if asked} \,\bigr\},
+N' = \bigl\{\, n \;:\; C_n + c \le 1500\,t_n,\;\; R_n + r \le M_n - H_n,\;\; D_n + d \le 2\,P_n,\;\; u_n < 0.9,\;\; \text{device free on } n \text{ if set} \,\bigr\},
 \]
 limited to the nodes listed for the VM's pseudo public IP pool when it takes one (D-109).
 \begin{itemize}
-  \item \textbf{CPU} may be overcommitted 1.5 times (H-28), counted on threads (D-46). \textbf{RAM} is a hard limit (H-29). \textbf{Disk} may be promised twice the pool (H-34). All three ratios are configurable defaults.
+  \item \textbf{CPU} may be overcommitted 1.5 times (H-28), counted on threads (D-46). For a configured ratio $a$, the limit is $\lfloor 1000 a t_n \rfloor$ millicores. \textbf{RAM} is a hard limit (H-29). \textbf{Disk} may be promised twice the pool (H-34). All three ratios are configurable defaults.
   \item \textbf{Node picked by the user} (H-49): Nephos accepts the pick only if the node is in $N'$. Without a pick, Nephos takes the node with the most free RAM (H-29):
   \[ n^{*} = \arg\max_{n \in N'} \bigl(M_n - H_n - R_n\bigr). \]
   \item \textbf{Pseudo public IP} (D-109): a VM that takes an address from a pool goes only on a node listed for that pool, and the address moves only to a VM on one of those nodes.
@@ -1014,7 +1014,7 @@ The user picks a new size (H-46). A running VM with $c$ vCPU and $r$ RAM, booted
 \[
 c \le c' \le c_{\max} \quad\text{and}\quad r \le r' \le r + r_{\text{hot}} .
 \]
-These limits are Cloud Hypervisor's: vCPU hot-add works on x86-64 only, up to the boot-time maximum, and RAM grows through virtio-mem up to the boot-time hotplug size \cite{chhotplug,chmemory}. Growing past them requires a restart, and shrinking requires stopping the VM. Disks only grow. If the node lacks free RAM, Nephos refuses or offers a cold move to a node that has it (D-71). Strata boots each VM so that it can grow to $k$ times its vCPU and RAM without a restart, with $k = 2$ by default and configurable (D-50), so $c_{\max} = k\,c$ and $r + r_{\text{hot}} = k\,r$. A VM booted as \code{n1.medium} (2 vCPU, 4\,GiB) can grow live to 4 vCPU and 8\,GiB; growing still needs free RAM on its node (H-46).
+These limits are Cloud Hypervisor's: vCPU hot-add works on x86-64 only, up to the boot-time maximum, and RAM grows through virtio-mem up to the boot-time hotplug size \cite{chhotplug,chmemory}. Growing past them requires a restart, and shrinking requires stopping the VM. Disks only grow. If the node lacks free RAM, Nephos refuses or offers a cold move to a node that has it (D-71). Strata boots each VM so that it can grow to $k$ times its vCPU and RAM without a restart, with $k = 2$ by default and configurable (D-50), so $c_{\max} = \lfloor k\,c \rfloor$ for whole-vCPU Orbs and $r + r_{\text{hot}} = k\,r$. A VM booted as \code{n1.medium} (2 vCPU, 4\,GiB) can grow live to 4 vCPU and 8\,GiB; growing still needs free RAM on its node (H-46).
 
 \keeptxt{32pt}
 \subsection{Quotas and projects}

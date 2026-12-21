@@ -189,6 +189,8 @@ Cancelled. No request sent.
 | ChangeSet | Nonempty `changes` array. Each item is one of put_workload, delete_workload, power, put_vpc, remove_vpc, put_node_config or volume. Use the complete corresponding message as its value. |
 | Task | One of snapshot_create, snapshot_delete, snapshot_rollback, backup_run, backup_restore, backup_delete, image_import, image_pull, move_out or move_in with its matching request payload. |
 
+Use integer `resources.millivcpu` and `resources.max_millivcpu` for every kind. Require a positive allocation at or below the maximum. For example, 250 millicores appear as 0.25 in the VCPU column. Preserve the integers in JSON and YAML.
+
 For workloads require a stable workload_id, name, kind, matching runtime, resources, disks, NIC, desired power and generation. Omit project_id in standalone. Use a strictly newer generation for changed specs. Respect node configuration replay rules. Volume operations use OP_CREATE, OP_GROW, OP_ATTACH, OP_DETACH or OP_DELETE. Validate the target ID, reject shrinking, and require workload_id for attach. Disallow later-runtime fields including tunnels and peering. Require confirmation for deletions, detach, forced power, VPC removal, configuration replacement, snapshot rollback, restore over existing disks, moves and cancellation. Show full target IDs and changed fields without secret values. A file must never bypass the same safeguards as a direct verb.
 
 ```yaml

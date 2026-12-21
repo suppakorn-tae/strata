@@ -71,7 +71,16 @@ CREATE INDEX order_log_resource_ix ON order_log (resource_type, resource_id, seq
 CREATE TABLE spec_workload (
     workload_id    TEXT    NOT NULL PRIMARY KEY CHECK (length(workload_id) = 36),
     kind           TEXT    NOT NULL CHECK (kind IN ('vm', 'microvm', 'container')),
-    spec           TEXT    NOT NULL CHECK (json_valid(spec)),  -- vCPU, RAM, boot headroom, disks, NIC, device, cloud-init seed
+    -- Store normalized integer millicores for every kind, including standalone VMs.
+    spec           TEXT    NOT NULL CHECK (
+        json_valid(spec)
+        AND json_type(spec, '$.resources.vcpu') IS NULL
+        AND json_type(spec, '$.resources.max_vcpu') IS NULL
+        AND json_type(spec, '$.resources.millivcpu') IS 'integer'
+        AND json_extract(spec, '$.resources.millivcpu') BETWEEN 1 AND 4294967295
+        AND json_type(spec, '$.resources.max_millivcpu') IS 'integer'
+        AND json_extract(spec, '$.resources.max_millivcpu') BETWEEN json_extract(spec, '$.resources.millivcpu') AND 4294967295
+    ),
     desired_power  TEXT    NOT NULL CHECK (desired_power IN ('running', 'stopped')),
     generation     INTEGER NOT NULL CHECK (generation >= 0),
     order_seq      INTEGER NOT NULL,                            -- the order that set this row
