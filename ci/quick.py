@@ -71,6 +71,7 @@ def main():
         if Path("api/nephos-api.yaml").exists():
             run(sys.executable, "ci/contract.py")
     if "rust" in checks:
+        run(sys.executable, "-B", "ci/data_access.py")
         run("cargo", "fmt", "--all", "--", "--check")
         run("cargo", "check", "--workspace", "--all-targets", "--all-features", "--locked")
 

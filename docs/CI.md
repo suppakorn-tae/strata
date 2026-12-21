@@ -77,3 +77,7 @@ Nephos starts the dashboard job steps when a tracked web file appears beyond the
 Target under 10 minutes for PR feedback. Track the 95th percentile and flaky tests. Never mask deterministic failures with retries. Use isolated caches keyed by OS, toolchain and lockfile only once dependency builds warrant them. Limit nightly runs to one cluster per repository. Never connect tests to the live homelab.
 
 Stop rollout on quorum, data-integrity or migration failures. Preserve diagnostics and fence the affected writer. Revert an unshipped pin through a reviewed PR. For deployed code restore the previous verified artifact only when its data format is compatible. Otherwise restore the tested backup into an isolated environment, validate it and approve recovery before resuming traffic.
+
+## Database boundary
+
+Run `python3 ci/data_access.py` from the repository root. Hosted job selection and local Rust checks scan crate manifests and sources for direct database dependencies, SQL files and common SQL expressions outside the store adapter. Review dynamic SQL and new drivers separately because pattern matching cannot detect every form of database access.

@@ -1,7 +1,6 @@
 //! Starts the Strata node daemon.
 
 mod config;
-mod node_db;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -24,7 +23,7 @@ enum StartupError {
     #[error(transparent)]
     Config(#[from] config::ConfigError),
     #[error(transparent)]
-    NodeDb(#[from] node_db::OpenError),
+    NodeDb(#[from] strata_store::StoreError),
     #[error("wait for shutdown: {0}")]
     WaitForShutdown(#[source] std::io::Error),
 }
@@ -43,7 +42,7 @@ async fn main() -> ExitCode {
 
 async fn run(config_path: &Path) -> Result<(), StartupError> {
     let config = Config::load(config_path).await?;
-    let _node_db = node_db::open(&config.node_db_path()).await?;
+    let _node_db = strata_store::NodeStore::open(&config.node_db_path()).await?;
     tokio::signal::ctrl_c()
         .await
         .map_err(StartupError::WaitForShutdown)
