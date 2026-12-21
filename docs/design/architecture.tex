@@ -158,7 +158,7 @@ Cluster & Strata runs Raft, quorum and the virtual IP, with 3 control nodes by d
 Trust & Strata runs the cluster CA; a node joins with a one-time token and gets a 2-month certificate, which is revoked when the node is removed & H-26, H-27 \\
 Networking & one VXLAN segment per VPC, without EVPN; reserved ranges; a default VPC; virtual IPs that can move & D-40, H-13, H-16, H-50 \\
 Storage & local LVM thin pools; linked clones; backups off by default; an optional NAS & H-21, H-31, H-32, H-36 \\
-Placement & overcommit CPU 1.5 times and disk 2 times, with RAM as a hard limit; the node with the most free RAM wins & H-28, H-29, H-34 \\
+Placement & CPU per node (default 1.5 times) and disk per pool (default 2 times), with RAM as a hard limit; the node with the most free RAM wins & H-28, H-29, H-34 \\
 Sizes & the N1 series (\code{n1.small}, \code{n1.medium}, \code{n1.large}) or a custom size & H-45 \\
 Operations & built-in charts (7 days at full detail, 1 year hourly), an audit log and dashboard alerts & H-41, H-44, H-48 \\
 \bottomrule
@@ -990,15 +990,15 @@ Admins can edit the list and add series. The API and stores use integer millicor
 
 \keeptxt{32pt}
 \subsection{Placement}\label{sec:place}\nobreak
-For node $n$: $t_n$ CPU threads, $M_n$ RAM, $H_n$ RAM kept back for the host, $P_n$ thin-pool size, $u_n$ pool use (0 to 1). Already promised on $n$: $C_n$ millicores, $R_n$ RAM, $D_n$ disk. A request asks for $c$ millicores, $r$ RAM, $d$ disk and maybe a device. The host keeps back a flat amount plus a small slice for each running VM, so the reserve grows only when the node is busy (D-49):
+Node $n$ has $t_n$ threads and $M_n$ RAM. It has promised $C_n$ millicores and $R_n$ RAM. A request adds $c$ millicores and $r$ RAM, plus any disks and optional device. The host keeps back a flat amount of RAM plus a share per running VM (D-49):
 \[ H_n = H_0 + h\,v_n, \qquad H_0 = 1\,\text{GiB},\;\; h = 50\,\text{MiB by default, both configurable}, \]
 where $v_n$ counts the VMs running on $n$, the new one included. The nodes that fit are
 \[
-N' = \bigl\{\, n \;:\; C_n + c \le L_n,\;\; R_n + r \le M_n - H_n,\;\; D_n + d \le 2\,P_n,\;\; u_n < 0.9,\;\; \text{device free on } n \text{ if set} \,\bigr\},
+N' = \bigl\{\, n \;:\; C_n + c \le L_n,\;\; R_n + r \le M_n - H_n,\;\; \text{disks fit on } n,\;\; \text{device free on } n \text{ if set} \,\bigr\},
 \]
 limited to the nodes listed for the VM's pseudo public IP pool when it takes one (D-109).
 \begin{itemize}
-  \item \textbf{CPU} may be overcommitted 1.5 times (H-28), counted on threads (D-46). Nephos subtracts the per-node host reserve $b$ (default 500 millicores) before applying the ratio $a$ (default 1.5). The admission limit is $L_n=\lfloor a\max(0,1000t_n-b)\rfloor$ millicores. A lower limit leaves existing workloads in place. \textbf{RAM} is a hard limit (H-29). \textbf{Disk} may be promised twice the pool (H-34). All three ratios are configurable defaults.
+  \item \textbf{CPU} uses the node ratio $a_n$ (H-28, D-46). After reserving $b$ millicores per host (default 500), the limit is $L_n=\lfloor a_n\max(0,1000t_n-b)\rfloor$. \textbf{RAM} is a hard limit (H-29). \textbf{Disk} uses the ratio $k_p$ for pool $p$ (H-34). Each disk needs one eligible pool on $n$. For each affected pool of size $P_p$ GiB, add the requested growth $d_p$ to its promises $D_p$ and require $D_p+d_p\le\lfloor k_p P_p\rfloor$ with physical use below its block threshold. Recheck at commit.
   \item \textbf{Node picked by the user} (H-49): Nephos accepts the pick only if the node is in $N'$. Without a pick, Nephos takes the node with the most free RAM (H-29):
   \[ n^{*} = \arg\max_{n \in N'} \bigl(M_n - H_n - R_n\bigr). \]
   \item \textbf{Pseudo public IP} (D-109): a VM that takes an address from a pool goes only on a node listed for that pool, and the address moves only to a VM on one of those nodes.
@@ -1098,7 +1098,7 @@ VM disks live on their home node's local disk, with no Ceph and no shared or rep
 \[
 u \ge 0.8:\ \text{warn}, \qquad u \ge 0.9:\ \text{block new VMs and snapshots; running VMs keep going.}
 \]
-Warnings go out as alerts through the notification providers (H-48). Both limits are global defaults that can be overridden per pool, since one host can have several drives and pools (H-36). With disk overcommit 2, the promised total stays within $D_n \le 2\,P_n$ (H-34).
+Warnings go to the notification providers (H-48). Each pool can override the warning and block thresholds (H-36) and disk ratio (default 2). Each node can override its CPU ratio (default 1.5). Ratios must be at least 1. Clearing an override restores the current cluster default. Lower limits preserve existing allocations and constrain new commitments.
 
 \keeptxt{32pt}
 \subsection{Images and linked clones}
@@ -1568,7 +1568,7 @@ D-36 & Control-plane memory is protected (\code{memory.low}, low OOM score), not
 D-72 & Nephos and Strata together use a few hundred MB of RAM per node at most & Tae \\
 D-102 & No firmer RAM target for now; D-72 stays the goal until MVP 1 runs and Strata idle, Strata as a Raft voter and Nephos are measured & Tae, call \\
 D-42 & Host CPU passthrough is the default CPU model & Tae \\
-H-28 & CPU overcommit 1.5 by default & log \\
+H-28 & CPU overcommit per node, cluster default 1.5 & log \\
 H-29 & RAM is a hard limit with host headroom; new VMs go to the fitting node with the most free RAM & log \\
 D-49 & Host headroom: 1\,GiB plus 50\,MiB per running VM; both values configurable & Tae, call \\
 H-35 & Per-project caps on vCPU, RAM and disk, unlimited by default; Nephos refuses a request over a cap & log \\
@@ -1602,7 +1602,7 @@ D-96 & A cluster-wide bandwidth limit, set by the admin, caps the total rate tha
 D-103 & The cluster-wide backup bandwidth limit defaults to 1\,Gbit/s; the admin can change it & Tae, call \\
 H-33 & No image replication; each node caches the images its VMs use & log \\
 D-70 & Strata drops a cached image from a node once no VM on that node uses it & Tae \\
-H-34 & Disk overcommit 2 by default & log \\
+H-34 & Disk overcommit per pool, cluster default 2 & log \\
 H-36 & LVM thin; warn at 80\,\%, block new VMs and snapshots at 90\,\%, with per-pool overrides & log \\
 D-51 & VM disks on LVM thin in their own disk or partition, apart from Strata's data; clones are thin snapshots; overcommit allowed; pool alerts through providers; at node join Strata builds the volume group and thin pool from one setting; ZFS later & Tae, call \\
 D-83 & No sparse-file fallback: LVM thin is the only disk backend until ZFS comes (D-51) & Tae, call \\
