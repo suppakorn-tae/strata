@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import subprocess
 
+from data_access import check as check_data_access
 from quick import links, planning
 
 
@@ -68,6 +69,7 @@ if __name__ == "__main__":
     parser.add_argument("--base")
     parser.add_argument("--docs", action="store_true")
     args = parser.parse_args()
+    check_data_access()
     if args.base is not None:
         jobs = scope(args.base)
         print(json.dumps(sorted(jobs | {"select"})))

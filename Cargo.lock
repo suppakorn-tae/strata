@@ -980,12 +980,23 @@ name = "strata-contracts"
 version = "0.1.0"
 
 [[package]]
+name = "strata-store"
+version = "0.1.0"
+dependencies = [
+ "sqlx",
+ "strata-contracts",
+ "tempfile",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
 name = "stratad"
 version = "0.1.0"
 dependencies = [
  "clap",
  "serde",
- "sqlx",
+ "strata-store",
  "tempfile",
  "thiserror",
  "tokio",

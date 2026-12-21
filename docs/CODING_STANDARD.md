@@ -58,3 +58,9 @@ Inside a file, comment on why an invariant, ordering requirement, or workaround 
 - Strata CI checks Protobuf compatibility against the released contract. Nephos CI tests against its pinned Strata release and checks candidate releases before merging a pin update.
 - Use the same commands locally when iterating on a failure. Cover applicable failure, retry, and recovery cases when changing stateful operations.
 - Keep changes focused so reviewers can trace a feature from its entry point through the module that owns it.
+
+## Strata data access
+
+Use the typed [strata-store](../crates/strata-store/src/lib.rs) API. Keep database drivers, SQL, connections, row decoding and transactions inside its private SQLite adapter. Add typed operations in the owning feature module and test with the shipped schema. Keep schema sources and verification tools in `database/`.
+
+Open `NodeStore` for local node.db operations. A node snapshot reads identity and inventory in one transaction. Only open `ClusterStore` for an existing control-node raft.db. Its snapshot is local diagnostic data and cannot establish leadership or grant permission to write. Cluster mutations belong to the Raft apply path.

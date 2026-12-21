@@ -9,7 +9,7 @@ license.workspace = true
 [dependencies]
 clap = { workspace = true, features = ["derive"] }
 serde = { workspace = true, features = ["derive"] }
-sqlx.workspace = true
+strata-store = { path = "../strata-store" }
 thiserror.workspace = true
 tokio = { workspace = true, features = ["fs", "macros", "rt", "signal"] }
 toml.workspace = true

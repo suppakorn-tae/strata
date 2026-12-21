@@ -1,0 +1,120 @@
+//! Exercise the adapter using shipped schemas and synthetic local data.
+use super::*;
+use sqlx::Connection;
+
+#[tokio::test]
+async fn reopening_node_db_preserves_enrolled_identity() {
+    let state_dir = tempfile::tempdir().expect("create temporary state directory");
+    let path = state_dir.path().join("node.db");
+    let mut db = NodeStore::open(&path).await.expect("initialize node.db");
+    let node_id = "00000000-0000-0000-0000-000000000001";
+
+    // Enrollment owns identity creation. Seed an enrolled node in this fixture.
+    sqlx::query(
+        "INSERT INTO node_identity (id, node_id, name, cluster_id, ca_sha256,
+                                        cert_serial, cert_not_after, strata_version, joined_at)
+             VALUES (1, ?, 'test-node', '00000000-0000-0000-0000-000000000002',
+                     ?, 'test-cert', 1000, '0.1.0', 0)",
+    )
+    .bind(node_id)
+    .bind("0".repeat(64))
+    .execute(&mut db.0)
+    .await
+    .expect("seed node identity");
+    db.close().await.expect("close node.db");
+
+    for _ in 0..2 {
+        let mut db = NodeStore::open(&path).await.expect("reopen node.db");
+        let identity = db.snapshot().await.unwrap().identity.unwrap();
+        assert_eq!(identity.node_id, node_id);
+        assert_eq!(identity.management_mode, "standalone");
+        db.close().await.expect("close reopened node.db");
+    }
+}
+
+#[tokio::test]
+async fn local_inventory_and_pool_samples() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let mut store = NodeStore::open(&dir.path().join("node.db")).await?;
+    sqlx::raw_sql(include_str!("fixtures.sql"))
+        .execute(&mut store.0)
+        .await?;
+    assert_eq!(
+        store.snapshot().await?,
+        crate::NodeSnapshot {
+            identity: None,
+            live_workload_specs: 1,
+            runtime_units: 1,
+            vpcs: 1,
+            volumes: 1,
+            active_tasks: 1,
+        }
+    );
+
+    let pool = "00000000-0000-0000-0000-000000000001";
+    let sample = |sampled_at_ms, used_bytes| PoolSample {
+        size_bytes: 1024,
+        used_bytes,
+        meta_used_pct: 25.0,
+        sampled_at_ms,
+    };
+    assert!(store.record_pool_sample(pool, sample(10, 512)).await?);
+    assert!(!store.record_pool_sample(pool, sample(10, 128)).await?);
+    assert!(!store.record_pool_sample(pool, sample(9, 128)).await?);
+    assert!(!store.record_pool_sample("unknown", sample(11, 128)).await?);
+    assert!(
+        store
+            .record_pool_sample(pool, sample(11, -1))
+            .await
+            .is_err()
+    );
+    let row: (i64, i64, i64, i64) =
+        sqlx::query_as("SELECT used_bytes,sampled_at,warn_pct,block_pct FROM thin_pool")
+            .fetch_one(&mut store.0)
+            .await?;
+    assert_eq!(row, (512, 10, 70, 85));
+    store.close().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn cluster_diagnostics_are_read_only() -> Result<(), Box<dyn std::error::Error>> {
+    use sqlx::ConnectOptions;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("raft.db");
+    let mut writer = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(&path)
+        .create_if_missing(true)
+        .connect()
+        .await?;
+    sqlx::raw_sql(strata_contracts::CLUSTER_SCHEMA)
+        .execute(&mut writer)
+        .await?;
+    sqlx::raw_sql(
+        "UPDATE sm_applied SET last_index=10,last_term=3,membership_index=7;
+        INSERT INTO member(node_id,name,address,role,joined_at) VALUES
+        ('00000000-0000-0000-0000-000000000001','one','192.0.2.1','voter',0),
+        ('00000000-0000-0000-0000-000000000002','two','192.0.2.2','learner',0);",
+    )
+    .execute(&mut writer)
+    .await?;
+    writer.close().await?;
+    let mut store = ClusterStore::open(&path).await?;
+    assert_eq!(
+        store.snapshot().await?,
+        crate::ClusterSnapshot {
+            last_index: 10,
+            last_term: 3,
+            membership_index: 7,
+            voters: 1,
+            majority: 1,
+        }
+    );
+    assert!(
+        sqlx::query("DELETE FROM sm_applied")
+            .execute(&mut store.0)
+            .await
+            .is_err()
+    );
+    Ok(())
+}
