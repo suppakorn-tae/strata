@@ -230,15 +230,16 @@ CREATE TABLE local_task (
 ) STRICT;
 CREATE INDEX local_task_state_ix ON local_task (state);
 
--- Samples read from cgroup v2 about every 10 s (H-41, D-14), kept until
+-- Samples read from cgroup v2 and /proc/loadavg about every 10 s (H-41, D-14), kept until
 -- Nephos acknowledges them; bounded, oldest dropped first.
 CREATE TABLE metric_buffer (
     seq          INTEGER PRIMARY KEY AUTOINCREMENT,
     target_kind  TEXT    NOT NULL CHECK (target_kind IN ('node', 'workload')),
     target_id    TEXT    NOT NULL,
-    metric       TEXT    NOT NULL CHECK (metric IN ('cpu', 'memory', 'disk', 'cpu_steal', 'disk_read_bytes', 'disk_write_bytes', 'disk_read_ops', 'disk_write_ops', 'net_rx_bytes', 'net_tx_bytes', 'uptime')),
+    metric       TEXT    NOT NULL CHECK (metric IN ('cpu', 'memory', 'disk', 'cpu_steal', 'disk_read_bytes', 'disk_write_bytes', 'disk_read_ops', 'disk_write_ops', 'net_rx_bytes', 'net_tx_bytes', 'uptime', 'load_1m', 'load_5m', 'load_15m')),
     ts           INTEGER NOT NULL,
-    value        REAL    NOT NULL
+    value        REAL    NOT NULL,
+    CHECK (metric NOT IN ('load_1m', 'load_5m', 'load_15m') OR target_kind = 'node')
 ) STRICT;
 
 -- A cached image no volume on this node uses any more can go (D-70).
