@@ -123,12 +123,16 @@ db.execute("ROLLBACK TO managed_test")
 db.execute("RELEASE managed_test")
 good("INSERT INTO order_log (received_at, source, resource_type, resource_id, action, generation, payload_sha256) VALUES (?,?,?,?,?,?,?)",
      T, "stratactl", "workload", U(70), "apply", 1, "b" * 64)
-good("INSERT INTO spec_workload VALUES (?,?,?,?,?,?,?,?,?)", U(70), "vm", '{"vcpu":2}', "running", 1, 1, "stratactl", None, T)
+good("INSERT INTO spec_workload VALUES (?,?,?,?,?,?,?,?,?)", U(70), "vm", '{"resources":{"millivcpu":250,"max_millivcpu":500}}', "running", 1, 1, "stratactl", None, T)
 for kind in ("microvm", "container", "vm"):
     good("UPDATE spec_workload SET kind = ? WHERE workload_id = ?", kind, U(70))
 for kind in ("orb", "spark", "cube", "unknown"):
     refused("invalid Strata workload kind", "UPDATE spec_workload SET kind = ? WHERE workload_id = ?", kind, U(70))
-refused("spec that is not JSON", "INSERT INTO spec_workload VALUES (?,?,?,?,?,?,?,?,?)", U(71), "vm", "vcpu=2", "running", 1, 1, "stratactl", None, T)
+for invalid in ('{}', '{"resources":{"vcpu":1,"millivcpu":1,"max_millivcpu":2}}',
+                '{"resources":{"millivcpu":0,"max_millivcpu":1}}', '{"resources":{"millivcpu":1.5,"max_millivcpu":2}}',
+                '{"resources":{"millivcpu":2,"max_millivcpu":1}}', '{"resources":{"millivcpu":1}}'):
+    refused("invalid CPU spec", "UPDATE spec_workload SET spec = ? WHERE workload_id = ?", invalid, U(70))
+refused("spec that is not JSON", "INSERT INTO spec_workload VALUES (?,?,?,?,?,?,?,?,?)", U(71), "vm", "millivcpu=250", "running", 1, 1, "stratactl", None, T)
 assert db.execute("SELECT action FROM v_reconcile_todo WHERE workload_id = ?", (U(70),)).fetchone()[0] == "create"
 good("INSERT INTO runtime_unit VALUES (?,?,?,?,?,?,?)", U(70), f"strata-vm-{U(70)}.service", f"/strata.slice/{U(70)}", "/run/strata/a.sock", "/run/strata/a.serial", 4242, T)
 refused("workload outside strata.slice (D-63)", "INSERT INTO runtime_unit VALUES (?,?,?,?,?,?,?)", U(70), "x.service", "/system.slice/x", None, None, None, None)
