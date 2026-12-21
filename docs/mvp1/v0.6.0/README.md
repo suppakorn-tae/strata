@@ -2,7 +2,7 @@
 
 [Roadmap](../README.md)
 
-Trigger an incident from a real workload, acknowledge it and trace activity. Require passing evidence for all 190 operations and 274 screens, including C1–C53. Freeze MVP 1 scope.
+Trigger an incident from a real workload, acknowledge it and trace activity. Require passing evidence for all 192 operations and 277 screens, including C1–C53. Freeze MVP 1 scope.
 
 Area | Package | Tasks
 ---|---|---:
