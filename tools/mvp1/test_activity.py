@@ -82,6 +82,26 @@ class ActivityTest(unittest.TestCase):
             self.assertEqual(a.prepare(result), result)
             call.assert_called_once()
 
+    def test_attach_missing_published_item_then_refresh(self):
+        key = 'N01-01'
+        row = issue(user=dict(login=a.OWNER), title=f'[{key}] Fixture',
+                    body=f'<!-- nx-mvp1:{key} -->', node_id='issue-id')
+        card = dict(id='card', content=dict(url=row['html_url']))
+        result = dict(addProjectV2ItemById=dict(item=card))
+        with patch.object(a, 'items', return_value={row['html_url']: card}) as refresh, \
+                patch.object(a, 'graphql', return_value=result) as write:
+            rows = a.attach_missing('project', {key: row}, {})
+            self.assertEqual(rows[row['html_url']], card)
+            self.assertEqual(write.call_args.kwargs['input'],
+                             dict(projectId='project', contentId='issue-id'))
+            self.assertIs(a.attach_missing('project', {key: row}, rows), rows)
+            write.assert_called_once()
+            refresh.assert_called_once_with('project')
+            for bad in (dict(user=dict(login='other')), dict(title='Unplanned'), dict(body='')):
+                with self.assertRaises(SystemExit):
+                    a.attach_missing('project', {key: dict(row, **bad)}, {})
+            write.assert_called_once()
+
     def test_only_changed_fields_and_tasks(self):
         fields = {'Availability': field('Availability', ['Ready', 'Claimed']),
                   'Status': field('Status', a.STATUS)}
