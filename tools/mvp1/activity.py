@@ -203,8 +203,30 @@ def items(project_id):
             for row in page['data']['node']['items']['nodes'] if (row.get('content') or {}).get('url')}
 
 
+def attach_missing(project_id, issues, by_url):
+    """Restore published cards, including a concurrent import of the same issue."""
+    missing = [key for key, row in issues.items() if row['html_url'] not in by_url]
+    if not missing:
+        return by_url
+    for key in missing:
+        issue = issues[key]
+        if (issue['user']['login'] != OWNER or not issue['title'].startswith(f'[{key}] ')
+                or not (issue['body'] or '').startswith(f'<!-- nx-mvp1:{key} -->')):
+            raise SystemExit(f'Check publisher, title and marker for {key} before attaching.')
+    for key in missing:
+        issue = issues[key]
+        result = graphql("""mutation($input:AddProjectV2ItemByIdInput!) {
+          addProjectV2ItemById(input:$input) { item { id content { ... on Issue { url } } } }
+        }""", input=dict(projectId=project_id, contentId=issue['node_id']))
+        item = result['addProjectV2ItemById']['item']
+        if item['content']['url'] != issue['html_url']:
+            raise SystemExit('Unexpected Project item for '+key)
+        print('Attached', key, issue['html_url'], flush=True)
+    return items(project_id)
+
+
 def sync(issues, project, fields, focus=None):
-    by_url = items(project['id'])
+    by_url = attach_missing(project['id'], issues, items(project['id']))
     values = states(issues)
     edits = []
     for key in sorted(values, key=lambda k: k != focus):
