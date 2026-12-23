@@ -161,6 +161,7 @@ CREATE TABLE join_token (
     expires_at       INTEGER NOT NULL CHECK (expires_at > created_at),
     node_name TEXT,
     disk_device TEXT NOT NULL,
+    additional_disk_devices TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(additional_disk_devices) AND json_type(additional_disk_devices) = 'array'),
     used_at          INTEGER,
     used_by_node_id  TEXT    REFERENCES member (node_id) ON DELETE RESTRICT,
     CHECK ((used_at IS NULL) = (used_by_node_id IS NULL))

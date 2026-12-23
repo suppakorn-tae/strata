@@ -63,6 +63,8 @@ assert db.execute("SELECT management_mode FROM cluster").fetchone() == ("standal
 good("INSERT INTO ca_certificate VALUES (?,?,?,?,?,?,?)", U(130), "-----BEGIN CERTIFICATE-----x", bytes(48), bytes(12), 1, T, T+10)
 refused("CA without a sealed key", "INSERT INTO ca_certificate VALUES (?,?,?,?,?,?,?)", U(131), "-----BEGIN CERTIFICATE-----y", None, bytes(12), 1, T, T+10)
 good("INSERT INTO join_token(id, token_hash, created_by, created_at, expires_at, disk_device) VALUES (?,?,?,?,?,?)", U(132), "c"*64, "root", T, T+10, "/dev/test")
+good("UPDATE join_token SET additional_disk_devices=? WHERE id=?", '["/dev/disk/by-id/second"]', U(132))
+refused("non-list join devices", "UPDATE join_token SET additional_disk_devices=? WHERE id=?", '{}', U(132))
 good("UPDATE join_token SET used_at=?, used_by_node_id=? WHERE used_at IS NULL", T+1, U(23))
 assert db.execute("UPDATE join_token SET used_at=? WHERE used_at IS NULL", (T+2,)).rowcount == 0
 good("INSERT INTO node_certificate VALUES (?,?,?,?,?,NULL)", "0a1b", U(23), U(130), T, T+10)

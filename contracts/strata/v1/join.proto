@@ -38,12 +38,20 @@ message NodeFacts {
   uint32 grpc_port = 3;
   uint32 cpu_threads = 4;    // t_n (D-46)
   uint64 ram_mib = 5;        // M_n
+  // First --disk plus optional further --disk flags, one independent VG per input.
+  // Match the token exactly and reject aliases, overlaps and host data before writes.
+  repeated AdditionalDisk additional_disks = 12;
   string disk_device = 6;    // disk or partition for VM disks (D-51)
   uint64 disk_bytes = 7;
   repeated LocalDevice devices = 8;
   string strata_version = 9;
   uint32 api_minor = 10;
   bool mtu_probe_ok = 11;    // full-size don't-fragment ping to every member (D-45)
+}
+
+message AdditionalDisk {
+  string device = 1;
+  uint64 size_bytes = 2;
 }
 
 message JoinResponse {

@@ -1,6 +1,8 @@
 <!-- Defines the MVP 1 command-line interface between local operators and Strata. -->
 # stratactl · Operator CLI design
 
+[Mixed disks, backup destinations and offline recovery](backup-recovery.md) · A4, A21, S9, SD01, SD05 and SD08.
+
 **Target: MVP 1.** This is an implementation specification. The CLI binary has yet to ship. [S05](../mvp1/v0.1.0/S05.md) delivers the first subset. The rest follows the owning runtime features. The [architecture](architecture.tex#L638-L657) governs behavior and the [v1 contracts](../../contracts/strata/v1/) govern the wire format.
 
 Run `stratactl` on the node you intend to administer. Start with these questions.
@@ -98,7 +100,7 @@ Each row gives the syntax after `stratactl`. Brackets are optional, alternatives
 | Syntax | RPC and behavior |
 | --- | --- |
 | `init --name NAME --vip CIDR --interface IFACE --disk DEVICE [--node-name NAME] [--address IP]` | BootstrapService.Init on a fresh node. Split the VIP and prefix. Default node name to hostname and address to the unique matching management address on IFACE. Require an explicit address if ambiguous. Populate NodeFacts from host inventory and installed daemon settings. Confirm the persistent disk identity and capacity. Reject a mounted, in-use or system disk. |
-| `join-token --node NAME --disk DEVICE [--ttl DURATION] [--token-file PATH]` | ClusterService.CreateJoinToken on the leader. Device belongs to the joining host. Default 10m in seconds, subject to server policy. Return ID, expiry, CA fingerprint and one-time token as described below. |
+| `join-token --node NAME --disk DEVICE [--disk DEVICE ...] [--ttl DURATION] [--token-file PATH]` | ClusterService.CreateJoinToken on the leader. Bind every distinct unused disk or partition in order. Reject overlapping devices and unsupported multi-device joins before initialization. Default 10m in seconds, subject to server policy. Return ID, expiry, CA fingerprint and one-time token as described below. |
 | `enable-nephos [--check]` | BootstrapService.EnableNephos on the leader. Check is advisory and uses a separate new request ID. Real activation requires confirmation. |
 | `cluster status [--quorum]` | ClusterService.GetStatus. Set require_quorum only with the flag. Print mode, VIP, leader, term, reachable voters, majority, quorum, commit index and as-of time. |
 | `cluster watch` | ClusterService.WatchLeadership with this node ID. Stream leadership events until interrupted. |
