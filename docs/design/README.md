@@ -1,5 +1,7 @@
 # Architecture guide
 
+[Single and mixed disks, backup destinations and disaster recovery](backup-recovery.md)
+
 [Searchable TeX](architecture.tex) · [Rendered diagrams and document](architecture.pdf) · [Documentation](../README.md)
 
 Strata runs the nodes and owns Raft. Nephos provides the control plane, API and dashboard. The two repositories exchange a versioned gRPC descriptor. MVP 1 includes VMs and stratactl. Check the milestone before using sections on later products.

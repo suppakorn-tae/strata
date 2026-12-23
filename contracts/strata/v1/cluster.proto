@@ -54,6 +54,7 @@ enum ManagementMode {
 message CreateJoinTokenRequest {
   string node_name = 1;
   string disk_device = 2;
+  repeated string additional_disk_devices = 4; // preserve order, require multi-pool capable peers
   uint32 ttl_s = 3;
 }
 

@@ -1094,11 +1094,11 @@ runcmd:
 
 \keeptxt{32pt}
 \subsection{Local disks, LVM thin}
-VM disks live on their home node's local disk, with no Ceph and no shared or replicated storage over the single link (H-21, D-10). The local layer is LVM thin, which uses less RAM than ZFS at home-lab scale (H-36). VM disks get their own disk or partition, separate from Strata's own data. When a node joins, the admin names that disk or partition in one setting, and Strata creates the volume group and thin pool and sizes its metadata (D-51). ZFS may come later as a second backend. Thin pools can promise more space than they have; when a pool fills, writes queue (60\,s by default) and then fail \cite{lvmthin}. So Strata watches each pool's use $u$:
+VM disks live on their home node's local disk, with no Ceph and no shared or replicated storage over the single link (H-21, D-10). The local layer is LVM thin, which uses less RAM than ZFS at home-lab scale (H-36). VM disks get their own disk or partition, separate from Strata's own data. At join, select one or more unused disks or partitions. Strata validates all inputs before writing and creates a separate volume group and thin pool per input, allowing space for metadata and free extents (D-51). For two 256 GiB disks, reserve 64 GiB on A for boot and host data. Use its 192 GiB partition and all of B as independent pool inputs. Never select A itself. A single volume stays in one pool. ZFS may come later as a second backend. Thin pools can promise more space than they have; when a pool fills, writes queue (60\,s by default) and then fail \cite{lvmthin}. So Strata watches each pool's use $u$:
 \[
 u \ge 0.8:\ \text{warn}, \qquad u \ge 0.9:\ \text{block new VMs and snapshots; running VMs keep going.}
 \]
-Warnings go to the notification providers (H-48). Each pool can override the warning and block thresholds (H-36) and disk ratio (default 2). Each node can override its CPU ratio (default 1.5). Ratios must be at least 1. Clearing an override restores the current cluster default. Lower limits preserve existing allocations and constrain new commitments.
+Warnings go to the notification providers (H-48). Each pool can override the warning and block thresholds (H-36) and disk ratio (default 2). For 384 GB of measured data capacity, a ratio of 2 permits 768 GB of logical commitments. Warn at 307.2 GB and block at 345.6 GB. Existing writes can still fill the pool. Monitor metadata separately. Each node can override its CPU ratio (default 1.5). Ratios must be at least 1. Clearing an override restores the current cluster default. Lower limits preserve existing allocations and constrain new commitments.
 
 \keeptxt{32pt}
 \subsection{Images and linked clones}
@@ -1129,7 +1129,7 @@ A recipe installs software on a new Orb, at a version the user picks when creati
 \subsection{Snapshots and backups}
 \textbf{Snapshots} (H-22) are copy-on-write and stay on the same disk; the user takes them and rolls back when needed. They protect against mistakes, not against a dead drive.
 
-\textbf{Backups} (H-21, H-32) are off by default, as is normal in a home lab, so if a node's disk dies, its VMs are lost. A VM can opt in to backups, which go to the backup folder. A project member turns backups on for a VM in the dashboard and sets its schedule; they are off by default (D-94). Each run is a full backup. For each disk, Strata takes an LVM thin snapshot while the VM keeps running, writes the full snapshot to one compressed file in the backup folder, then deletes the snapshot. A restore turns that file back into a disk (D-93). Strata can also copy Nephos's database, which holds users, projects and quotas, on a schedule the admin sets; this is off by default too (D-92). The backup folder is any path the admin picks: the NAS share, a USB drive or a disk on another node. A folder on the VM's own node is lost with that node. A schedule is either an interval, every $N$ days, weeks or months with $N$ picked by the member, or cron syntax for any other timing, e.g.\ \code{0 3 * * *} for 3 a.m. daily (D-92, D-94). An interval counts from when backups were turned on for that VM: turned on at 14:10 on Tuesday the 3rd, a backup every 7 days runs every Tuesday at about 14:10, and a monthly one on the 3rd of each month. That spreads backups out, so VMs don't all run at one fixed time such as Sunday at 3 a.m. (D-95). Backups that still fall together don't flood the backup folder, because a cluster-wide bandwidth limit, set by the admin, caps the total rate that backups write into it (D-96). The default is 1\,Gbit/s, and the admin can change it (D-103).
+\textbf{Block backups} (H-21, D-93--D-95). A project member enables full compressed snapshots per VM disk, including attached data volumes. Choose an approved destination, an interval anchored to enablement or a cron schedule, and retention. Restore a verified file to a disk. Backups start off. Another node may hold a block copy. A local snapshot dies with its disk. \par\textbf{System backups} (D-118). An administrator configures an independent external target and a public encryption recipient. Run manually or by UTC cron. Preserve matching Raft and Nephos state, recoverable CA material, node specifications and configuration in an authenticated encrypted archive. Keep the private recovery key separately outside the cluster. A database copy (D-92) alone cannot recover trust. Rehearse offline restoration on clean hardware after fencing old writers. Without recoverable trust, build a new cluster. Restore guest disks separately. \par\textbf{Destinations} (D-119). Strata manages NFSv4.x, SMB 3.x and external USB mounts. An existing verified mount is optional. Test each target, pin identity, fail closed on loss, and recheck after leadership changes. Share the aggregate bandwidth limit (default 1 Gbit/s, D-96, D-103). Publish only verified complete runs and prune by policy.
 
 \keepblk{32pt}
 \subsection{Volumes}
@@ -1445,6 +1445,8 @@ D-53 & MVP 1 runs Orbs. MVP 2 adds microVMs (Sparks) and containers (Cubes). See
 D-113 & Strata boots and operates independently. Nephos requires an empty cluster. Root retains local control in both modes (H-40). & Tae \\
 D-114 & Nephos offers six distribution families, opt-in per version, with daily and manual metadata refresh. No images are preinstalled. & Tae \\
 D-116 & Stopping a VM retains its device until explicit detach or VM deletion. Recheck all reservations automatically before clearing a VPC conflict. & Tae \\
+D-118 & Encrypted independent system archives, offline recovery, separate workload backups and release rehearsal & MVP 1 \\
+D-119 & Shared managed backup destinations with verified mounts and no local fallback & MVP 1 \\
 D-117 & Use shadcn/ui in the static Next.js dashboard. Reuse only reviewed, tested Nephos code and start Strata separately. & Tae \\
 A-1 & Apply the lifecycle defaults in Section~\ref{sec:lifecycle}. & Design \\
 A-2 & Use the browser time zone until the account sets one (D-111). & Design \\
@@ -1598,20 +1600,18 @@ D-92 & Strata can copy Nephos's database to a folder the admin picks (e.g.\ the 
 D-93 & Each VM backup writes one full compressed file per disk from an LVM thin snapshot. Strata then deletes the snapshot. Each file restores one disk & Tae, call \\
 D-94 & Project members turn on a VM's backups and set its schedule in the dashboard, as an interval or in cron syntax; off by default & Tae, call \\
 D-95 & An interval schedule, every $N$ days, weeks or months with $N$ picked by the member, counts from when backups were turned on for that VM, not from a fixed time, so backups don't all run at once & Tae, call \\
-D-96 & A cluster-wide bandwidth limit, set by the admin, caps the total rate that backups write into the backup folder; no cap on how many run in parallel & Tae, call \\
+D-96 & A cluster-wide bandwidth limit, set by the admin, caps the total rate that backups write across all destinations; no cap on how many run in parallel & Tae, call \\
 D-103 & The cluster-wide backup bandwidth limit defaults to 1\,Gbit/s; the admin can change it & Tae, call \\
 H-33 & No image replication; each node caches the images its VMs use & log \\
 D-70 & Strata drops a cached image from a node once no VM on that node uses it & Tae \\
 H-34 & Disk overcommit per pool, cluster default 2 & log \\
 H-36 & LVM thin; warn at 80\,\%, block new VMs and snapshots at 90\,\%, with per-pool overrides & log \\
-D-51 & VM disks on LVM thin in their own disk or partition, apart from Strata's data; clones are thin snapshots; overcommit allowed; pool alerts through providers; at node join Strata builds the volume group and thin pool from one setting; ZFS later & Tae, call \\
+D-51 & VM disks on LVM thin in their own disk or partition, apart from Strata's data; clones are thin snapshots; overcommit allowed; pool alerts through providers; one VG and thin pool per selected disk or partition at join; ZFS later & Tae, call \\
 D-83 & No sparse-file fallback: LVM thin is the only disk backend until ZFS comes (D-51) & Tae, call \\
 \bottomrule
 \end{xltabular}}
-
 \keeptxt{32pt}
 \subsection{Replaced earlier decisions}
-
 {\small
 \begin{xltabular}{\textwidth}{@{}l>{\raggedright\arraybackslash}p{58mm}Yl@{}}
 \toprule

@@ -217,7 +217,7 @@ CREATE TABLE local_device (
 -- Nephos's database (D-92), Strata upgrades (H-39).
 CREATE TABLE local_task (
     id            TEXT    NOT NULL PRIMARY KEY CHECK (length(id) = 36),   -- Nephos job id when Nephos sent it
-    kind          TEXT    NOT NULL CHECK (kind IN ('snapshot_create', 'snapshot_delete', 'snapshot_rollback', 'backup', 'restore', 'backup_delete', 'move_out', 'move_in', 'image_pull', 'image_import', 'db_copy', 'upgrade')),
+    kind          TEXT    NOT NULL CHECK (kind IN ('snapshot_create', 'snapshot_delete', 'snapshot_rollback', 'backup', 'restore', 'backup_delete', 'move_out', 'move_in', 'image_pull', 'image_import', 'db_copy', 'upgrade', 'destination_probe', 'system_backup')),
     resource_id   TEXT,
     state         TEXT    NOT NULL CHECK (state IN ('queued', 'running', 'succeeded', 'failed')),
     progress_pct  REAL    CHECK (progress_pct IS NULL OR progress_pct BETWEEN 0 AND 100),

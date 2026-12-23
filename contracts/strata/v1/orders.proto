@@ -164,6 +164,8 @@ message RunTaskRequest {
     ImageImport image_import = 19;
     DbCopy db_copy = 20;
     Upgrade upgrade = 21;
+    DestinationProbe destination_probe = 22;
+    SystemBackup system_backup = 23;
   }
 }
 
@@ -184,7 +186,34 @@ message SnapshotRollback {
 }
 
 // D-93: thin snapshot, read out, compress into one file per disk, delete the snapshot.
+// Resolve sealed references locally. Fail closed on a missing or changed mount.
+// Never embed passwords, private keys or arbitrary mount options.
+message BackupDestination {
+  string id = 1;
+  uint64 revision = 2;
+  oneof source {
+    string nfs4_export = 3;
+    string smb3_share = 4;
+    string usb_filesystem_uuid = 5;
+    string existing_path = 6;
+  }
+  string directory = 7; // relative beneath the verified mount
+  string credential_ref = 8;
+  string mount_identity = 9;
+  bool external = 10;
+  string executor_id = 11; // required for USB
+}
+message DestinationProbe {
+  BackupDestination candidate = 1; // may omit ID and observed identity on first probe
+}
+message SystemBackup {
+  string run_id = 1;
+  BackupDestination destination = 2; // external only
+  string public_recipient = 3;
+  uint64 bandwidth_bps = 4;
+}
 message BackupRun {
+  BackupDestination destination = 6; // mutually exclusive with legacy folder
   string backup_id = 1;
   string workload_id = 2;
   repeated string volume_ids = 3;
@@ -192,6 +221,7 @@ message BackupRun {
   uint64 bandwidth_bps = 5;  // this run's share of the cluster cap (D-96, D-103)
 }
 message BackupRestore {
+  BackupDestination destination = 5;
   string backup_id = 1;
   repeated BackupFile files = 2;
   oneof target {
@@ -200,11 +230,13 @@ message BackupRestore {
   }
 }
 message BackupFile {
+  bytes sha256 = 4;
   string volume_id = 1;   // the volume to (re)create
   string path = 2;
   uint64 size_bytes = 3;
 }
 message BackupDelete {
+  BackupDestination destination = 3;
   string backup_id = 1;
   repeated string paths = 2;
 }
