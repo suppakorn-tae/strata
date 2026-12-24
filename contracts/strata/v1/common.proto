@@ -94,6 +94,7 @@ message Disk {
   string mount_path = 9;    // containers only (MVP 2)
 }
 
+// A workload virtual network interface (vNIC) on a subnet. All runtime types use this model.
 message Nic {
   string nic_id = 1;
   string vpc_id = 2;
