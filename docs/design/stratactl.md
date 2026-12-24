@@ -142,7 +142,7 @@ error[ACTIVATION_BLOCKED] 1 resource prevents activation. No resources changed.
 | --- | --- |
 | `status` or `version` | NodeAdminService.GetNodeStatus. Status includes node identity, role, version, certificate expiry, cluster mode, quorum, leader, Nephos reachability, workloads, tasks, pool usage and buffered metrics. Version selects only version fields. |
 | `list [--kind vm] [--state STATE]` | NodeAdminService.ListWorkloads. Include stopped VMs. Filter observed state locally using creating, running, stopped, failed, deleting, gone or unknown. |
-| `show W` | NodeAdminService.GetWorkload. Include desired and observed generation and power/state, last issuer and sequence, resources, volumes, NIC, unit, PID, start time and latest message. |
+| `show W` | NodeAdminService.GetWorkload. Include desired and observed generation and power/state, last issuer and sequence, resources, volumes, vNIC, unit, PID, start time and latest message. |
 | `start W`, `stop W [--grace DURATION] [--force]`, `restart W [--grace DURATION] [--force]` | NodeAdminService.Power with ACTION_START, ACTION_STOP or ACTION_RESTART. Return the accepted order sequence. Inspect `show` for convergence. |
 | `stop-all [--grace DURATION] [--force]` | NodeAdminService.StopAll. Always send stop_strata=true explicitly. Confirm the node-wide outage. Report stopped count and each failed ID. A lost response leaves outcome unknown. |
 | `orders [--limit N] [--resource ID]` | NodeAdminService.ListOrders. Default 50, positive limit, newest sequence first. Filter by resource_id. |
@@ -193,7 +193,7 @@ Cancelled. No request sent.
 
 Use integer `resources.millivcpu` and `resources.max_millivcpu` for every kind. Require a positive allocation at or below the maximum. For example, 250 millicores appear as 0.25 in the VCPU column. Preserve the integers in JSON and YAML.
 
-For workloads require a stable workload_id, name, kind, matching runtime, resources, disks, NIC, desired power and generation. Omit project_id in standalone. Use a strictly newer generation for changed specs. Respect node configuration replay rules. Volume operations use OP_CREATE, OP_GROW, OP_ATTACH, OP_DETACH or OP_DELETE. Validate the target ID, reject shrinking, and require workload_id for attach. Disallow later-runtime fields including tunnels and peering. Require confirmation for deletions, detach, forced power, VPC removal, configuration replacement, snapshot rollback, restore over existing disks, moves and cancellation. Show full target IDs and changed fields without secret values. A file must never bypass the same safeguards as a direct verb.
+For workloads require a stable workload_id, name, kind, matching runtime, resources, disks, vNIC, desired power and generation. Omit project_id in standalone. Use a strictly newer generation for changed specs. Respect node configuration replay rules. Volume operations use OP_CREATE, OP_GROW, OP_ATTACH, OP_DETACH or OP_DELETE. Validate the target ID, reject shrinking, and require workload_id for attach. Disallow later-runtime fields including tunnels and peering. Require confirmation for deletions, detach, forced power, VPC removal, configuration replacement, snapshot rollback, restore over existing disks, moves and cancellation. Show full target IDs and changed fields without secret values. A file must never bypass the same safeguards as a direct verb.
 
 ```yaml
 apiVersion: strata.local/v1

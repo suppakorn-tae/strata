@@ -31,7 +31,7 @@ service PeerService {
   rpc PushMetrics(stream MetricBatch) returns (stream MetricAck);
 
   // ---- virtual IPs, node -> the other nodes of the VPC (H-50) ----
-  // The holder's node checks that the NIC is allowed, then tells every node
+  // The holder's node checks that the vNIC is allowed, then tells every node
   // hosting the VPC to point the address at the new holder. Works while
   // Nephos is down; Nephos learns the holder later from PushStatus.
   rpc AnnounceVip(VipAnnouncement) returns (VipAnnouncementAck);
