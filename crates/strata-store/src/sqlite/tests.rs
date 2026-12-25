@@ -175,6 +175,78 @@ async fn raft_append_truncates_only_uncommitted_conflicts() -> Result<(), Box<dy
 }
 
 #[tokio::test]
+async fn raft_append_entries_requires_matching_prefix() -> Result<(), Box<dyn std::error::Error>> {
+    use crate::{RaftEntryOwner, RaftLogEntry};
+    use sqlx::{ConnectOptions, sqlite::SqliteConnectOptions};
+
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("raft.db");
+    let options = SqliteConnectOptions::new().filename(&path);
+    let mut fixture = options.clone().create_if_missing(true).connect().await?;
+    sqlx::raw_sql(strata_contracts::CLUSTER_SCHEMA)
+        .execute(&mut fixture)
+        .await?;
+    sqlx::query("INSERT INTO raft_log VALUES (1, 1, 'blank', X''), (2, 2, 'blank', X'')")
+        .execute(&mut fixture)
+        .await?;
+    sqlx::query("UPDATE raft_vote SET commit_index = 1, commit_term = 1 WHERE id = 1")
+        .execute(&mut fixture)
+        .await?;
+
+    let mut store = RaftStore::open(&path).await?;
+    assert!(
+        store
+            .grant_vote(4, "00000000-0000-0000-0000-000000000001")
+            .await?
+    );
+    let vote = store.load_vote().await?;
+    let entry = |term, index| RaftLogEntry {
+        term,
+        index,
+        owner: RaftEntryOwner::Blank,
+        payload: b"",
+    };
+    let read_log = || {
+        sqlx::query_as::<_, (i64, i64, String, Vec<u8>)>(
+            "SELECT log_index, term, owner, payload FROM raft_log ORDER BY log_index",
+        )
+    };
+    let read_commit = || {
+        sqlx::query_as::<_, (i64, i64)>(
+            "SELECT commit_index, commit_term FROM raft_vote WHERE id = 1",
+        )
+    };
+    let initial_log = read_log().fetch_all(&mut fixture).await?;
+
+    for (term, index) in [(3, 2), (2, 3)] {
+        assert!(
+            !store
+                .append_entries(term, index, &[entry(4, index + 1)], 8)
+                .await?
+        );
+        assert_eq!(read_log().fetch_all(&mut fixture).await?, initial_log);
+        assert_eq!(read_commit().fetch_one(&mut fixture).await?, (1, 1));
+        assert_eq!(store.load_vote().await?, vote);
+    }
+
+    assert!(store.append_entries(2, 2, &[entry(4, 3)], 8).await?);
+    assert_eq!(read_commit().fetch_one(&mut fixture).await?, (3, 4));
+    assert!(store.append(&[entry(4, 4)]).await?);
+    assert!(store.append_entries(4, 3, &[], 8).await?);
+    assert!(store.append_entries(1, 1, &[], 1).await?);
+    store.close().await?;
+    fixture.close().await?;
+
+    let mut reopened = options.connect().await?;
+    let mut expected_log = initial_log;
+    expected_log.push((3, 4, "blank".to_owned(), vec![]));
+    expected_log.push((4, 4, "blank".to_owned(), vec![]));
+    assert_eq!(read_log().fetch_all(&mut reopened).await?, expected_log);
+    assert_eq!(read_commit().fetch_one(&mut reopened).await?, (3, 4));
+    Ok(())
+}
+
+#[tokio::test]
 async fn reopening_node_db_preserves_enrolled_identity() {
     let dir = tempfile::tempdir().expect("create temporary directory");
     let path = dir.path().join("state/node.db");
