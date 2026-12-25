@@ -155,3 +155,121 @@ class ActivityTest(unittest.TestCase):
                 self.assertRaises(SystemExit):
             a.change(args, {'N01-01': issue()})
         self.assertEqual(call.call_count, 2)
+
+
+class TargetedClaimTest(unittest.TestCase):
+    def setUp(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.path = Path(directory.name) / 'ids.json'
+        self.args = SimpleNamespace(task='target', command='claim', agent='Ada',
+                                    branch='mvp1/target-test', model='model', effort='high')
+        self.fields = {'Availability': field('Availability', ['Ready', 'Claimed', 'Blocked']),
+                       'Status': field('Status', a.STATUS)}
+        self.user = dict(login='worker')
+        tasks = {k: dict(repo='strata', deps=deps, locks=[lock]) for k, deps, lock in [
+            ('root', [], 'base'), ('dep', ['root'], 'dep'), ('target', ['dep'], 'x'),
+            ('peer', [], 'x'), ('other', [], 'y')]}
+        tasks['root']['repo'] = 'nephos-platform'
+        for mock in (patch.object(a.picker, 'tasks', tasks), patch.object(a, 'issue_cache', return_value=self.path)):
+            mock.start()
+            self.addCleanup(mock.stop)
+        self.rows = {k: issue(k, state='closed' if k in ('root', 'dep') else 'open') for k in tasks}
+        self.card = dict(id='card', project=dict(id='p'))
+
+    def test_scope_matches_full_inventory(self):
+        keys = a.claim_scope('target')
+        self.assertEqual(keys, ['root', 'dep', 'target', 'peer'])
+        for key, changes in [('root', dict(state='open')), ('dep', dict(state_reason='not_planned')),
+                             ('peer', dict(assignees=[self.user])), ('peer', dict(review=True)),
+                             ('other', dict(assignees=[self.user])), ('target', dict(review=True))]:
+            with self.subTest(key=key, changes=changes):
+                rows = dict(self.rows)
+                rows[key] = dict(rows[key], **changes)
+                self.assertEqual(a.states(rows)['target'], a.states({k: rows[k] for k in keys})['target'])
+
+    def test_cold_then_warm_claim(self):
+        seen = []
+        def query(query, **kwargs):
+            if 'projectItems' in query:
+                return dict(node=dict(projectItems=dict(pageInfo=dict(hasNextPage=False),
+                                                        nodes=[dict(project=dict(id='another')), self.card])))
+            seen.append(kwargs['ids'])
+            nodes = []
+            for k in kwargs['ids']:
+                row = self.rows[k]
+                repo = a.picker.tasks[k]['repo']
+                nodes.append(dict(id=k, url=row['html_url'], number=1, updatedAt='time',
+                                  body=f'<!-- nx-mvp1:{k} -->', state=row['state'].upper(), stateReason=None,
+                                  repository=dict(nameWithOwner=f'{a.OWNER}/{repo}'),
+                                  labels=dict(nodes=[], pageInfo=dict(hasNextPage=False)),
+                                  assignees=dict(nodes=row['assignees'], pageInfo=dict(hasNextPage=False))))
+            return dict(nodes=nodes)
+
+        def cli(*args):
+            if args[1] == 'user':
+                return self.user
+            if args[1].endswith('/assignees'):
+                self.rows['target']['assignees'] = [self.user]
+            return self.rows['target']
+
+        with patch.object(a, 'load', return_value=self.rows) as load, patch.object(a, 'activity'), \
+                patch.object(a, 'graphql', side_effect=query), patch.object(a, 'gh', side_effect=cli), \
+                patch.object(a, 'apply_updates') as edits, patch.object(a, 'items') as board_scan:
+            for _ in range(2):
+                self.rows['target']['assignees'] = []
+                a.claim(self.args, dict(id='p'), self.fields)
+                edits.assert_called_with('p', [('card', 'AvailabilityID', 'ClaimedID'),
+                                               ('card', 'StatusID', 'In ProgressID')])
+            load.assert_called_once()
+            board_scan.assert_not_called()
+            self.assertEqual(seen, [a.claim_scope('target')] * 3)
+            self.assertEqual(a.read_ids(self.path), {k: k for k in self.rows})
+
+    def test_fallback_never_repeats_assignment(self):
+        self.path.write_text(a.json.dumps({k: k for k in self.rows}))
+        self.rows['target']['assignees'] = [self.user]
+        for reads in ([None], [self.rows, None], [self.rows, self.rows]):
+            with patch.object(a, 'scoped_issues', side_effect=reads), patch.object(a, 'claim_item', return_value=None), \
+                    patch.object(a, 'change', return_value='worker') as change, \
+                    patch.object(a, 'load', return_value=self.rows), \
+                    patch.object(a, 'sync', return_value=('Claimed', 'In Progress')) as sync:
+                a.claim(self.args, dict(id='p'), self.fields)
+                change.assert_called_once()
+                sync.assert_called_once()
+
+    def test_unverified_lookup(self):
+        for node in (None, dict(repository=dict(nameWithOwner='other/repo')),
+                     dict(repository=dict(nameWithOwner=a.OWNER+'/strata'), body='wrong'),
+                     dict(repository=dict(nameWithOwner=a.OWNER+'/strata'), body='<!-- nx-mvp1:target -->',
+                          labels=dict(pageInfo=dict(hasNextPage=True)))):
+            with patch.object(a, 'graphql', return_value=dict(nodes=[node])):
+                self.assertIsNone(a.scoped_issues(['target'], {'target': 'id'}))
+
+    def test_post_claim_conflict(self):
+        for key in ('target', 'peer'):
+            rows = dict(self.rows, target=issue('target', assignees=[self.user]))
+            rows[key] = issue(key, assignees=[dict(login='other')])
+            with patch.object(a, 'load', return_value=self.rows), patch.object(a, 'claim_item', return_value=self.card), \
+                    patch.object(a, 'change', return_value='worker'), patch.object(a, 'scoped_issues', return_value=rows), \
+                    patch.object(a, 'apply_updates'), self.assertRaisesRegex(SystemExit, 'Conflict'):
+                a.claim(self.args, dict(id='p'), self.fields)
+
+    def test_large_scope_batches_and_fails_closed(self):
+        ids = {str(i): str(i) for i in range(201)}
+        tasks = {k: dict(repo='strata') for k in ids}
+        def query(query, ids):
+            if ids == ['200']:
+                raise OSError('network unavailable')
+            return dict(nodes=[dict(id=k, url=k, number=int(k), updatedAt='time',
+                                    body=f'<!-- nx-mvp1:{k} -->', state='CLOSED', stateReason='COMPLETED',
+                                    repository=dict(nameWithOwner=a.OWNER+'/strata'),
+                                    labels=dict(nodes=[], pageInfo=dict(hasNextPage=False)),
+                                    assignees=dict(nodes=[], pageInfo=dict(hasNextPage=False))) for k in ids])
+        with patch.object(a.picker, 'tasks', tasks), patch.object(a, 'graphql', side_effect=query) as call, \
+                patch.object(a, 'activity') as activity, self.assertRaises(OSError):
+            a.scoped_issues(list(ids), ids)
+        self.assertEqual([len(c.kwargs['ids']) for c in call.call_args_list], [100, 100, 1])
+        activity.assert_not_called()
