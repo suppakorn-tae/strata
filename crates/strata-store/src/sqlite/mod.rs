@@ -3,6 +3,7 @@ mod cluster;
 mod identity;
 mod networking;
 mod node;
+mod raft;
 mod storage;
 mod tasks;
 #[cfg(test)]
@@ -10,6 +11,7 @@ mod tests;
 mod workloads;
 
 use crate::StoreError;
+pub use raft::{RaftStore, RaftVote};
 use sqlx::SqliteConnection;
 pub use storage::PoolSample;
 

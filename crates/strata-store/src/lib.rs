@@ -4,6 +4,6 @@ mod error;
 mod snapshot;
 mod sqlite;
 
-pub use self::sqlite::{ClusterStore, NodeStore, PoolSample};
+pub use self::sqlite::{ClusterStore, NodeStore, PoolSample, RaftStore, RaftVote};
 pub use error::StoreError;
 pub use snapshot::{ClusterSnapshot, NodeIdentity, NodeSnapshot};
