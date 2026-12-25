@@ -45,6 +45,9 @@ impl NodeStore {
 }
 
 async fn open_or_initialize(path: &Path) -> Result<SqliteConnection, sqlx::Error> {
+    if let Some(state_dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
+        tokio::fs::create_dir_all(state_dir).await?;
+    }
     let mut connection = SqliteConnectOptions::new()
         .filename(path)
         .create_if_missing(true)

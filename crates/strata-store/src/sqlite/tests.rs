@@ -4,30 +4,49 @@ use sqlx::Connection;
 
 #[tokio::test]
 async fn reopening_node_db_preserves_enrolled_identity() {
-    let state_dir = tempfile::tempdir().expect("create temporary state directory");
-    let path = state_dir.path().join("node.db");
+    let dir = tempfile::tempdir().expect("create temporary directory");
+    let path = dir.path().join("state/node.db");
     let mut db = NodeStore::open(&path).await.expect("initialize node.db");
     let node_id = "00000000-0000-0000-0000-000000000001";
+    let cluster_id = "00000000-0000-0000-0000-000000000002";
 
     // Enrollment owns identity creation. Seed an enrolled node in this fixture.
     sqlx::query(
         "INSERT INTO node_identity (id, node_id, name, cluster_id, ca_sha256,
                                         cert_serial, cert_not_after, strata_version, joined_at)
-             VALUES (1, ?, 'test-node', '00000000-0000-0000-0000-000000000002',
-                     ?, 'test-cert', 1000, '0.1.0', 0)",
+             VALUES (1, ?, 'test-node', ?, ?, 'test-cert', 1000, '0.1.0', 0)",
     )
     .bind(node_id)
+    .bind(cluster_id)
     .bind("0".repeat(64))
     .execute(&mut db.0)
     .await
     .expect("seed node identity");
+    sqlx::query("UPDATE node_status_cursor SET last_seq = 42 WHERE id = 1")
+        .execute(&mut db.0)
+        .await
+        .expect("seed durable status cursor");
     db.close().await.expect("close node.db");
 
     for _ in 0..2 {
         let mut db = NodeStore::open(&path).await.expect("reopen node.db");
-        let identity = db.snapshot().await.unwrap().identity.unwrap();
-        assert_eq!(identity.node_id, node_id);
-        assert_eq!(identity.management_mode, "standalone");
+        assert_eq!(
+            db.snapshot().await.unwrap().identity,
+            Some(crate::NodeIdentity {
+                node_id: node_id.to_owned(),
+                name: "test-node".to_owned(),
+                cluster_id: cluster_id.to_owned(),
+                management_mode: "standalone".to_owned(),
+                mode_index: 0,
+            })
+        );
+        let (identity_count, last_seq): (i64, i64) = sqlx::query_as(
+            "SELECT (SELECT count(*) FROM node_identity), last_seq FROM node_status_cursor WHERE id = 1",
+        )
+        .fetch_one(&mut db.0)
+        .await
+        .expect("read persisted state");
+        assert_eq!((identity_count, last_seq), (1, 42));
         db.close().await.expect("close reopened node.db");
     }
 }
