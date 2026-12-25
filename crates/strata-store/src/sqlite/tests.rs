@@ -247,6 +247,67 @@ async fn raft_append_entries_requires_matching_prefix() -> Result<(), Box<dyn st
 }
 
 #[tokio::test]
+async fn raft_commit_advances_only_with_a_majority() -> Result<(), Box<dyn std::error::Error>> {
+    use crate::{RaftEntryOwner, RaftLogEntry};
+    use sqlx::{ConnectOptions, sqlite::SqliteConnectOptions};
+
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("raft.db");
+    let options = SqliteConnectOptions::new().filename(&path);
+    let mut fixture = options.clone().create_if_missing(true).connect().await?;
+    sqlx::raw_sql(strata_contracts::CLUSTER_SCHEMA)
+        .execute(&mut fixture)
+        .await?;
+    let read_commit = || {
+        sqlx::query_as::<_, (i64, i64)>(
+            "SELECT commit_index, commit_term FROM raft_vote WHERE id = 1",
+        )
+    };
+    let read_applied =
+        || sqlx::query_scalar::<_, i64>("SELECT last_index FROM sm_applied WHERE id = 1");
+
+    let mut store = RaftStore::open(&path).await?;
+    assert!(
+        store
+            .grant_vote(2, "00000000-0000-0000-0000-000000000001")
+            .await?
+    );
+    let entry = |term, index| RaftLogEntry {
+        term,
+        index,
+        owner: RaftEntryOwner::Strata,
+        payload: b"proposal",
+    };
+    assert!(
+        store
+            .append(&[entry(1, 1), entry(2, 2), entry(2, 3)])
+            .await?
+    );
+
+    // Only the leader has the new proposals. A majority at index 1 is from an older term.
+    assert!(!store.advance_commit_by_majority(2, &[0, 1]).await?);
+    assert!(!store.advance_commit_by_majority(1, &[0, 1]).await?);
+    assert_eq!(read_commit().fetch_one(&mut fixture).await?, (0, 0));
+    assert_eq!(read_applied().fetch_one(&mut fixture).await?, 0);
+
+    // One follower catches up to index 2. Index 3 is still present only on the leader.
+    assert!(store.advance_commit_by_majority(2, &[2, 1]).await?);
+    assert_eq!(read_commit().fetch_one(&mut fixture).await?, (2, 2));
+    assert!(!store.advance_commit_by_majority(2, &[1, 0]).await?);
+    assert_eq!(read_commit().fetch_one(&mut fixture).await?, (2, 2));
+    assert_eq!(read_applied().fetch_one(&mut fixture).await?, 0);
+
+    // An oversized match index is bounded by the leader's durable log tail.
+    assert!(store.advance_commit_by_majority(2, &[u64::MAX, 1]).await?);
+    store.close().await?;
+    fixture.close().await?;
+    let mut reopened = options.connect().await?;
+    assert_eq!(read_commit().fetch_one(&mut reopened).await?, (3, 2));
+    assert_eq!(read_applied().fetch_one(&mut reopened).await?, 0);
+    Ok(())
+}
+
+#[tokio::test]
 async fn reopening_node_db_preserves_enrolled_identity() {
     let dir = tempfile::tempdir().expect("create temporary directory");
     let path = dir.path().join("state/node.db");

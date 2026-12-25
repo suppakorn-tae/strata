@@ -1,4 +1,4 @@
-//! Check vote eligibility and persist votes and replicated log entries in raft.db.
+//! Check vote eligibility and persist votes, log entries, and commit positions in raft.db.
 use crate::StoreError;
 use sqlx::{
     ConnectOptions, Connection, Row, SqliteConnection,
@@ -128,6 +128,51 @@ impl RaftStore {
 
         transaction.commit().await?;
         Ok(true)
+    }
+
+    /// Advance the current leader's commit index and return whether it changed.
+    /// The caller supplies one match index per other voter in the committed
+    /// configuration for this leadership term, using zero when no match is known.
+    /// The leader's own match index comes from its durable log.
+    pub async fn advance_commit_by_majority(
+        &mut self,
+        leader_term: u64,
+        follower_match_indexes: &[u64],
+    ) -> Result<bool, StoreError> {
+        let leader_term = i64::try_from(leader_term).map_err(|_| {
+            sqlx::Error::InvalidArgument(format!(
+                "Raft term {leader_term} exceeds SQLite INTEGER range"
+            ))
+        })?;
+        let mut matches = follower_match_indexes.to_vec();
+        let quorum_position = matches.len() / 2;
+        // The local log supplies one vote, so a standalone leader has no peer limit.
+        let quorum_index = if matches.is_empty() {
+            i64::MAX
+        } else {
+            let (_, index, _) = matches.select_nth_unstable(quorum_position);
+            i64::try_from(*index).unwrap_or(i64::MAX)
+        };
+
+        // Pick the highest local entry within the quorum bound and advance atomically.
+        // Raft only advances directly on an entry from the current leadership term.
+        let result = sqlx::query(
+            "UPDATE raft_vote
+             SET commit_index = candidate.log_index, commit_term = candidate.term
+             FROM (
+                 SELECT log_index, term FROM raft_log
+                 WHERE log_index <= ?1
+                   AND log_index > (SELECT last_index FROM raft_purged WHERE id = 1)
+                 ORDER BY log_index DESC LIMIT 1
+             ) AS candidate
+             WHERE raft_vote.id = 1 AND raft_vote.term = ?2 AND candidate.term = ?2
+               AND candidate.log_index > raft_vote.commit_index",
+        )
+        .bind(quorum_index)
+        .bind(leader_term)
+        .execute(&mut self.0)
+        .await?;
+        Ok(result.rows_affected() == 1)
     }
 
     async fn log_term_at(
