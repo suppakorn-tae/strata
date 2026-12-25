@@ -4,8 +4,11 @@
 // leader (D-65); the leader forwards each order to the target node by calling
 // that node's OrderService over gRPC + mTLS (D-80). stratactl calls the local
 // node over the Unix socket (H-40). An order is saved to the target's local
-// spec (spec_workload, spec_vpc, spec_node, order_log) before the call returns, so it
-// survives a power cut (H-1, H-10).
+// spec and order receipt before the call returns, so they survive a power cut
+// (H-1, H-10). A matching replay returns the original response. Reusing an ID
+// for a changed request returns INVALID_ARGUMENT (ORDER_ID_CONFLICT). A matching
+// replay after reply expiry returns FAILED_PRECONDITION (ORDER_REPLAY_EXPIRED).
+// An older leader term returns FAILED_PRECONDITION (STALE_LEADER_TERM).
 syntax = "proto3";
 
 package strata.v1;
@@ -29,12 +32,15 @@ service OrderService {
   // because a node's spec can be large.
   rpc ReplaceNodeSpec(stream NodeSpecChunk) returns (ApplyResponse);
 
-  // Start long-running work (snapshot, backup, cold move...). Returns when
-  // the task is queued on the target node; progress comes on StatusService.
+  // Start long-running work (snapshot, backup, cold move...). Returns after
+  // committing the versioned inputs and queued task. Read current progress on
+  // StatusService. A different order reusing the task ID returns ALREADY_EXISTS.
   rpc RunTask(RunTaskRequest) returns (RunTaskResponse);
 
-  // Cancel a queued task. A running task is cancelled only if it is safe to
-  // stop (an image pull or a backup read), else FAILED_PRECONDITION.
+  // Cancel a queued task or one that can safely stop. Return the existing state
+  // for a terminal task, including a completion that won the race. Unsafe
+  // running work returns FAILED_PRECONDITION (TASK_NOT_CANCELLABLE).
+  // An unknown task returns NOT_FOUND.
   rpc CancelTask(CancelTaskRequest) returns (CancelTaskResponse);
 
   // Read back the node's local spec, for Nephos's drift check and stratactl.
@@ -108,7 +114,7 @@ message ChangeResult {
   enum Outcome {
     OUTCOME_UNSPECIFIED = 0;
     OUTCOME_ACCEPTED = 1;          // written to the local spec
-    OUTCOME_ALREADY_APPLIED = 2;   // same order_id seen before
+    OUTCOME_ALREADY_APPLIED = 2;   // legacy outcome; replay returns original outcomes
     OUTCOME_REJECTED = 3;          // see reason; nothing changed for this item
   }
   Outcome outcome = 1;
@@ -281,7 +287,7 @@ message RunTaskResponse {
 }
 
 message CancelTaskRequest {
-  OrderMeta meta = 1;
+  OrderMeta meta = 1;  // fresh order ID for the cancellation
   string node_id = 2;
   string task_id = 3;
 }

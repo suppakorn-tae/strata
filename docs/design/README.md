@@ -10,6 +10,8 @@ Search for a decision ID with `rg -n -F "D-116" docs/design/architecture.tex`. C
 
 [stratactl operator CLI design](stratactl.md) covers commands, RPCs, safety checks, output and exit codes.
 
+[Order and task recovery](order-recovery.md) covers durable replies, leader fencing, executor checkpoints and cancellation reporting.
+
 ## Source map
 
 Topic | Lines | Includes
