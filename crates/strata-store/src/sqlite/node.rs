@@ -3,9 +3,13 @@ use super::NodeStore;
 use crate::{NodeSnapshot, StoreError};
 use sqlx::{
     ConnectOptions, Connection,
-    sqlite::{SqliteConnectOptions, SqliteConnection},
+    sqlite::{SqliteConnectOptions, SqliteConnection, SqliteSynchronous},
 };
 use std::path::Path;
+
+const NODE_SCHEMA_VERSION: i64 = 1;
+const NODE_ORDERS_AND_TASKS: &str =
+    include_str!("../../../../database/migrations/001_node_orders_and_tasks.sql");
 
 impl NodeStore {
     pub async fn open(path: &Path) -> Result<Self, StoreError> {
@@ -45,6 +49,7 @@ async fn open_or_initialize(path: &Path) -> Result<SqliteConnection, sqlx::Error
         .filename(path)
         .create_if_missing(true)
         .foreign_keys(true)
+        .synchronous(SqliteSynchronous::Full)
         .connect()
         .await?;
 
@@ -56,10 +61,21 @@ async fn open_or_initialize(path: &Path) -> Result<SqliteConnection, sqlx::Error
     )
     .fetch_one(&mut *transaction)
     .await?;
-    if !initialized {
-        sqlx::raw_sql(strata_contracts::NODE_SCHEMA)
-            .execute(&mut *transaction)
-            .await?;
+    let version: i64 = sqlx::query_scalar("PRAGMA user_version")
+        .fetch_one(&mut *transaction)
+        .await?;
+    let schema = match (initialized, version) {
+        (false, 0) => strata_contracts::NODE_SCHEMA,
+        (true, 0) => NODE_ORDERS_AND_TASKS,
+        (true, NODE_SCHEMA_VERSION) => "",
+        _ => {
+            return Err(sqlx::Error::Protocol(format!(
+                "unsupported node schema version {version}"
+            )));
+        }
+    };
+    if !schema.is_empty() {
+        sqlx::raw_sql(schema).execute(&mut *transaction).await?;
     }
     transaction.commit().await?;
     Ok(connection)

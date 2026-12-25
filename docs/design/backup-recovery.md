@@ -30,13 +30,13 @@ A dedicated OS disk is optional. These are binary GiB, separate from the decimal
 | A, 256 GiB | 64 GiB including boot | 192 GiB empty partition | 20 GiB | 172 GiB |
 | B, 256 GiB | 0 GiB | 256 GiB empty disk | 26 GiB | 230 GiB |
 
-At A4 select **Add disk or partition** for B. The planned join command repeats `--disk` for A's partition and B's whole-disk stable ID. Never select A itself. The first selection uses `disk_device`, later entries use `additional_disk_devices`. A single selection retains the original wire format. Require support at both ends for multiple inputs. Never silently drop B.
+At A80 select **Add disk or partition** for B. A81 opens a device picker backed by a read-only inventory from the new host. Show model, capacity, partition number and availability. Keep A selected and disable duplicate selection (A82). Resolve paths from the inventory for the read-only command (A4). Verify identity and usage again on the host. An absent signature cannot prove a disk is empty. The planned join command repeats `--disk` for A's partition and B's whole-disk path. Never select A itself. The first selection uses `disk_device`, later entries use `additional_disk_devices`. A single selection retains the original wire format. Require support at both ends for multiple inputs. Never silently drop B.
 
 Resolve all aliases first. Reject duplicates, overlapping ranges, a parent with its child, active holders, existing signatures or mounted devices before any initialization. Recheck identities at execution and record progress per device for safe retries. Create one VG and thin pool per input. Verify two unique pool IDs and two independent data and metadata readings. Apply admission and thresholds to each pool. One volume must fit its selected pool. Space on B cannot rescue a full A. Losing A also loses the host OS. Preserve B and recover its mapping before importing it. Neither pool is an external system backup destination.
 
-## Configure destinations in Nephos
+## Destination checks
 
-An administrator opens Administration → Backups (A21), chooses Add destination, names it, selects a type, supplies the fields below and runs Test connection. Show executor, observed identity, available space, last test and actionable errors before Save. Editing creates a new revision. Re-test before use. Prevent removal while any policy, retained point or job uses it. Project members see approved workload destination names and IDs only.
+See [Nephos destination setup and backup policies](https://github.com/suppakorn-tae/nephos-platform/blob/main/docs/design/backup-recovery.md) for the dashboard workflow, schedules and retention.
 
 | Type | Inputs | Executor and checks |
 | --- | --- | --- |
@@ -49,12 +49,22 @@ Managed targets need no SSH or fstab edits. Strata owns private mounts, bounded 
 
 The administrator confirms physical independence for system targets. Reject known cluster-backed storage, root filesystems and unverified paths even when marked external. A remote hostname alone cannot prove independence. A USB drive on a failed host must be moved and verified before reuse. Run block jobs on the workload host and system jobs on eligible control nodes. A new leader must acquire the committed job lease and revalidate access. If no eligible executor can reach the destination, fail visibly. No implicit destination change. Native S3 is deferred.
 
-## Choose coverage
+## Block manifest v1
 
-- **Block storage** (S8–S10). A project member chooses an approved destination, interval from enablement or cron, retention and optional first run. Include the root disk and attached data volumes. Record each volume ID, size and digest with a full compressed snapshot per disk. Coordinate guest quiescence when application consistency is required. A local snapshot dies with its disk. Another node is eligible for block backups but remains vulnerable to cluster loss.
-- **System** (A21). An administrator selects an external destination, provides a public encryption recipient and confirms custody of the matching offline private key. Set a UTC cron schedule and successful-copy count or run manually. Keep the key, destination access instructions and compatible installer outside the cluster and separate from the archive. Record a successful restore before retiring an old key. Database-only copies remain a separate diagnostic operation.
+Freeze the root and all attached data disks at run start. Hold a consistent snapshot set while reading. Under the verified destination revision use `<cluster_id>/block/<backup_id>/manifest.json`. Use canonical UUIDs for path components. Publish this UTF-8 JSON object last, after verifying every compressed file.
 
-Use separate namespaces by cluster, category and run ID. Record destination and revision on every point. Share the aggregate bandwidth cap (default 1 Gbit/s). Stage privately, authenticate and verify all data, then publish the completion manifest last. Consumers ignore staging files. Retry by run ID without duplicate points. Retention applies per policy only after verification and skips active restores and the last verified point. Report missed schedules, failures, age and last verified success. Never put credentials or private keys in events, logs, job payloads or API responses.
+| Field | Required value |
+| --- | --- |
+| `format_version` | Integer 1 |
+| `cluster_id`, `backup_id`, `workload_id`, `destination_id`, `revision` | Original cluster, run, workload and destination revision from the accepted job |
+| `files` | Nonempty array in attachment order, exactly one root first, followed by data disks |
+| Each file | Unique `source_volume_id`, `kind` (root or data), positive `source_size_bytes`, unique run-relative `path`, positive stored `size_bytes`, and lowercase hex `sha256` of the compressed bytes |
+
+Return the exact document and its SHA-256 hex digest under `manifest_json` and `manifest_sha256` in the durable task result. Never include credentials. A retry for the same run verifies the original completion and returns the same bytes. Refuse a conflicting publication.
+
+On restore, use the bound destination and run ID. Match the external manifest and every file to the controller's trusted plan by unique path, stored length and digest. The controller derives these values from its verified copy. Each RPC file carries a **target** volume ID. Never use a current volume name, row order or nullable live reference to identify a source. Validate the complete one-to-one mapping, including disk roles and capacity, before changing a target. Open paths relative to the verified directory and reject aliases, escapes, missing or extra entries and duplicate IDs. Stage and verify all bytes and expanded lengths before stopping or replacing a guest. Use the verified staged data through cutover. Keep original disks available for rollback until all new disks are installed and verified. If interrupted, recover the recorded mapping and cutover phase before allowing boot.
+
+Exercise a root and data disk after source deletion, a replaced destination, swapped files, corruption, duplicate mapping and power loss before and after cutover. A failed preflight must leave the existing guest and disks untouched.
 
 ## System archive contract
 

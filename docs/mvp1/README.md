@@ -1,5 +1,7 @@
 # MVP 1 · strata
 
+MVP 1 provisions IPv4 workloads. Full IPv6 support is the first priority immediately after MVP 1. Multiple vNICs per workload remain parked.
+
 Run `python3 tools/mvp1/next.py` from the repository root to read one available issue. [Agent instructions](../../AGENTS.md) · [Architecture](../design/README.md)
 
 Milestone | Focus | Tasks here

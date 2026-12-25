@@ -182,7 +182,7 @@ Cancelled. No request sent.
 | `apply -f FILE [--validate-only]` | OrderService.Apply. Turn one ChangeSet into ordered SpecChange entries. Print one result per input in original order. Confirm destructive entries together. |
 | `delete W [--keep-volume ID]...` | OrderService.Apply with delete_workload. Show all affected disks and which will survive detached. Reject unknown or duplicate keep IDs. Confirm deletion. |
 | `task run -f FILE [--task-id UUID] [--validate-only]` | OrderService.RunTask. Submit one Task and print task ID, state and order sequence. Generate UUIDv7 if absent. Track via `tasks --id`. |
-| `task cancel TASK_ID` | OrderService.CancelTask. Confirm. Print returned state. Running tasks may refuse cancellation. |
+| `task cancel TASK_ID` | OrderService.CancelTask. Confirm and send a fresh cancellation request ID. Print the returned state, including an existing terminal outcome. Running tasks may refuse cancellation. |
 
 **File grammar.** `-f` is short for `--file`. Read one UTF-8 JSON or YAML 1.2 document from a regular file or `-` for stdin. Reject duplicate and unknown keys, custom tags, aliases, multiple documents, nulls and conflicting oneof members. Never interpolate environment variables. A file contains exactly `apiVersion: strata.local/v1`, `kind` and `spec`. Inside spec use the [common types](../../contracts/strata/v1/common.proto) and orders contract with original snake_case names, symbolic enums (except [workload kinds and runtime keys](#workload-terminology)) and quoted decimal 64-bit integers. Exclude meta, node_id and task_id at the envelope level. Require exactly one operation per entry. Validate types and ranges before calling the daemon. Validation alone works offline, prints kind and operation count and never promises capacity, quorum or admission.
 
@@ -228,6 +228,8 @@ stratactl task run -f snapshot.yaml --output json
 For image_import require a verified URL, destination, expected size and digest. For image_pull select exactly one NAS path or peer node. Local file ingestion needs a defined staging mechanism. Do not assume the daemon accepts file URLs. For cold moves keep the source stopped, verify the destination and retain recoverable source data until completion. The two node-local operations are separate tasks. Do not promise an atomic cross-node move.
 
 **Order identity.** For every request carrying OrderMeta, set issuer=ISSUER_STRATACTL, actor=root, issued_at to current UTC, leader_term from current local cluster status and order_id to the request UUID. Emit generated IDs before dispatch on stderr, including task IDs. A transport retry of the same order must preserve the entire payload and IDs. Never silently retry a mutation after an ambiguous failure, generate a replacement ID or invent a higher term. Inspect orders, task status and current spec first. Reusing an ID for changed work is invalid. Power, stop-all, upgrades and token issuance have no client order ID field. Do not advertise deduplication for them.
+
+An admitted OrderService request returns the original reply on replay while the reply is retained. If it has expired, reconcile orders, task status and current spec before starting another operation. [Order and task recovery](order-recovery.md)
 
 ## Output contract
 

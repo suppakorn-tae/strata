@@ -33,6 +33,38 @@ async fn reopening_node_db_preserves_enrolled_identity() {
 }
 
 #[tokio::test]
+async fn opening_legacy_node_db_migrates_tasks_once() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("node.db");
+    let mut legacy = NodeStore::open(&path).await?;
+    sqlx::raw_sql(include_str!("../../../../database/fixtures/node-v0.sql"))
+        .execute(&mut legacy.0)
+        .await?;
+    sqlx::query(
+        "INSERT INTO local_task(id,kind,state,order_seq)
+         VALUES ('00000000-0000-0000-0000-000000000001','restore','running',1)",
+    )
+    .execute(&mut legacy.0)
+    .await?;
+    legacy.close().await?;
+
+    let (first, second) = tokio::join!(NodeStore::open(&path), NodeStore::open(&path));
+    for store in [first, second] {
+        let mut store = store?;
+        assert_eq!(store.snapshot().await?.active_tasks, 0);
+        let task: (String, String, Option<i64>) =
+            sqlx::query_as("SELECT state,error,reported_at FROM local_task")
+                .fetch_one(&mut store.0)
+                .await?;
+        assert_eq!(task.0, "failed");
+        assert!(task.1.starts_with("RECOVERY_INPUTS_MISSING"));
+        assert_eq!(task.2, None);
+        store.close().await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn local_inventory_and_pool_samples() -> Result<(), Box<dyn std::error::Error>> {
     let dir = tempfile::tempdir()?;
     let mut store = NodeStore::open(&dir.path().join("node.db")).await?;

@@ -23,13 +23,14 @@ enum Issuer {
 
 // Every order carries this header.
 message OrderMeta {
-  // Unique per order, made by the issuer (Nephos: the job id; stratactl: a new UUIDv7).
-  // A node that already applied this id answers ALREADY_APPLIED, so retries are safe.
+  // Unique per logical order for this issuer and target. In OrderService,
+  // matching retries return the original reply while retained.
   string order_id = 1;
   Issuer issuer = 2;
   google.protobuf.Timestamp issued_at = 3;
-  // Raft term of the leader that issued or forwarded it. A node refuses an order
-  // from a lower term than the newest it has seen (fencing after a leader change).
+  // Raft term of the authenticated Nephos leader that issued or forwarded it.
+  // The target persists its highest observed term and refuses lower terms
+  // before replay. Local stratactl calls cannot advance the leader fence.
   uint64 leader_term = 4;
   // Account that caused it, for Strata's own log only. Strata knows no users (H-9).
   string actor = 5;

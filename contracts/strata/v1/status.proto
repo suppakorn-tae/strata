@@ -17,8 +17,9 @@ option go_package = "nephos.dev/strata/api/v1;stratav1";
 service StatusService {
   // Bidirectional: Strata streams events, Nephos streams acks. On connect,
   // Strata first sends a full snapshot of every node it can reach
-  // (snapshot_begin ... snapshot_end), then deltas. No deadline; Nephos
-  // reconnects with backoff.
+  // (snapshot_begin ... snapshot_end), then deltas. Unacknowledged terminal
+  // task events are replayed with their stored sequence and result. No
+  // deadline; Nephos reconnects with backoff.
   rpc Watch(stream StatusAck) returns (stream StatusEvent);
 }
 
@@ -96,7 +97,7 @@ message SnapshotObserved {
 message TaskProgress {
   string task_id = 1;   // Nephos job id
   string kind = 2;      // local_task.kind
-  TaskState state = 3;
+  TaskState state = 3;  // succeeded, failed and cancelled are terminal
   double progress_pct = 4;
   string step = 5;      // job_step name, e.g. "Copying thin layer"
   string error = 6;
