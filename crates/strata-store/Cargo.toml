@@ -10,6 +10,7 @@ license.workspace = true
 strata-contracts = { path = "../strata-contracts" }
 sqlx.workspace = true
 thiserror.workspace = true
+tokio = { workspace = true, features = ["fs"] }
 
 [dev-dependencies]
 tempfile.workspace = true
