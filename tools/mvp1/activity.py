@@ -2,8 +2,10 @@
 import argparse
 from collections import defaultdict
 import json
+from pathlib import Path
 import re
 import subprocess
+from tempfile import TemporaryDirectory
 import time
 
 import next as picker
@@ -227,10 +229,14 @@ def attach_missing(project_id, issues, by_url):
 
 def sync(issues, project, fields, focus=None):
     by_url = attach_missing(project['id'], issues, items(project['id']))
-    values = states(issues)
+    cards = {k: by_url.get(row['html_url']) for k, row in issues.items()}
+    return update_cards(project, fields, states(issues), cards, focus)
+
+
+def update_cards(project, fields, values, cards, focus):
     edits = []
     for key in sorted(values, key=lambda k: k != focus):
-        item = by_url.get(issues[key]['html_url'])
+        item = cards[key]
         if not item:
             raise SystemExit('Missing Project item for '+key+'. Check Project access.')
         for name, value in zip(('Availability', 'Status'), values[key]):
@@ -242,6 +248,7 @@ def sync(issues, project, fields, focus=None):
     print(f'Checked {len(values)} tasks, {len(edits)} field changes.')
     if focus:
         print(focus, *values[focus])
+        return values[focus]
 
 
 def load():
@@ -250,6 +257,122 @@ def load():
         raise SystemExit('Incomplete issue list. Verify access to both repositories.')
     activity(issues)
     return issues
+
+
+def claim_scope(key):
+    """Closed prerequisites must themselves be Done. Only the target needs lock peers."""
+    required = {key}
+    pending = [key]
+    while pending:
+        deps = set(picker.tasks[pending.pop()]['deps']) - required
+        required.update(deps)
+        pending.extend(deps)
+    locks = set(picker.tasks[key]['locks'])
+    return [k for k, task in picker.tasks.items()
+            if k in required or locks.intersection(task['locks'])]
+
+
+def issue_cache():
+    directory = subprocess.check_output(
+        ['git', '-C', str(picker.ROOT), 'rev-parse', '--path-format=absolute', '--git-common-dir'], text=True).strip()
+    return Path(directory) / 'mvp1-issue-ids.json'
+
+
+def read_ids(path):
+    try:
+        ids = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+    if (not isinstance(ids, dict) or ids.keys() != picker.tasks.keys()
+            or not all(isinstance(v, str) and v for v in ids.values())):
+        return {}
+    return ids
+
+
+def refresh_ids(path):
+    issues = load()
+    ids = {k: row['node_id'] for k, row in issues.items()}
+    try:
+        with TemporaryDirectory(dir=path.parent) as directory:
+            tmp = Path(directory) / path.name
+            tmp.write_text(json.dumps(ids))
+            tmp.replace(path)
+    except OSError:
+        print('Cannot save issue IDs. The next claim will rebuild the mapping.')
+    return issues, ids
+
+
+def scoped_issues(keys, ids):
+    """Use the cache for addressing only. Reject stale, missing or truncated rows."""
+    issues = {}
+    for start in range(0, len(keys), 100):
+        batch = keys[start:start+100]
+        nodes = graphql("""query($ids:[ID!]!) { nodes(ids:$ids) { ... on Issue {
+          id number url body state stateReason updatedAt repository { nameWithOwner }
+          labels(first:20) { nodes { name } pageInfo { hasNextPage } }
+          assignees(first:10) { nodes { login } pageInfo { hasNextPage } }
+        } } }""", ids=[ids[k] for k in batch])['nodes']
+        if len(nodes) != len(batch):
+            return None
+        for key, node in zip(batch, nodes):
+            repo = OWNER + '/' + picker.tasks[key]['repo']
+            if (not node or node['repository']['nameWithOwner'] != repo
+                    or not node['body'].startswith(f'<!-- nx-mvp1:{key} -->')
+                    or node['labels']['pageInfo']['hasNextPage']
+                    or node['assignees']['pageInfo']['hasNextPage']):
+                return None
+            issues[key] = dict(node_id=node['id'], number=node['number'], html_url=node['url'],
+                               state=node['state'].lower(), updated_at=node['updatedAt'],
+                               state_reason=(node['stateReason'] or '').lower(),
+                               labels=node['labels']['nodes'], assignees=node['assignees']['nodes'])
+    activity(issues)
+    return issues
+
+
+def claim_item(project_id, issue_id):
+    data = graphql("""query($id:ID!) { node(id:$id) { ... on Issue {
+      projectItems(first:20) {
+        pageInfo { hasNextPage }
+        nodes {
+          id project { id }
+          availability: fieldValueByName(name:"Availability") {
+            ... on ProjectV2ItemFieldSingleSelectValue { optionId }
+          }
+          status: fieldValueByName(name:"Status") {
+            ... on ProjectV2ItemFieldSingleSelectValue { optionId }
+          }
+        }
+      }
+    } } }""", id=issue_id)
+    items = (data['node'] or {}).get('projectItems')
+    if not items or items['pageInfo']['hasNextPage']:
+        return None
+    matches = [item for item in items['nodes'] if item and (item.get('project') or {}).get('id') == project_id]
+    return matches[0] if len(matches) == 1 else None
+
+
+def claim(args, project, fields):
+    key = args.task
+    keys = claim_scope(key)
+    path = issue_cache()
+    ids = read_ids(path)
+    issues = scoped_issues(keys, ids) if ids else None
+    fallback = bool(ids) and issues is None
+    if issues is None:
+        issues, ids = refresh_ids(path)
+    login = change(args, issues)
+    # Never repeat the mutation, even if a mapping or card disappeared mid-claim.
+    issues = None if fallback else scoped_issues(keys, ids)
+    item = claim_item(project['id'], issues[key]['node_id']) if issues else None
+    if item is None:
+        issues, _ = refresh_ids(path)
+        value = sync(issues, project, fields, key)
+    else:
+        value = states(issues)[key]
+        update_cards(project, fields, {key: value}, {key: item}, key)
+    if (value != ('Claimed', 'In Progress') or
+            [a['login'] for a in issues[key]['assignees']] != [login]):
+        raise SystemExit('Conflict after assignment. Resolve before dispatching work.')
 
 
 def change(args, issues):
@@ -269,8 +392,11 @@ def change(args, issues):
     if not claim and names != [login]:
         raise SystemExit('Only the sole current assignee can release a task.')
     fresh = gh('api', path)
+    expected = row.get('previous_assignees') or row['assignees']
+    same_assignment = ([a['login'] for a in fresh['assignees']] == (previous or names)
+                       if claim else fresh['assignees'] == expected)
     if (fresh['updated_at'] != row['updated_at'] or fresh['state'] != 'open' or
-            fresh['assignees'] != (row.get('previous_assignees') or row['assignees'])):
+            not same_assignment):
         raise SystemExit('Issue changed. Recheck before proceeding.')
     marker = '<!-- nx-agent '+args.agent+' '+args.branch+' -->'
     if not claim:
@@ -296,6 +422,7 @@ def change(args, issues):
         print('Assignment changed but comment failed. Check the issue and restore the handoff before continuing.')
         raise
     print(action, key, actual['html_url'], flush=True)
+    return login
 
 
 def main():
@@ -321,13 +448,13 @@ def main():
                 parser.error('Use a short plain-text name, model, effort and branch.')
         subprocess.run(['git', 'check-ref-format', '--branch', args.branch], check=True, stdout=subprocess.DEVNULL)
     project, fields = board(args.command == 'setup')
+    if args.command == 'claim':
+        return claim(args, project, fields)
     issues = load()
     if task:
         change(args, issues)
         issues = load()
     sync(issues, project, fields, task)
-    if args.command == 'claim' and states(issues)[task] != ('Claimed', 'In Progress'):
-        raise SystemExit('Conflict after assignment. Resolve before dispatching work.')
 
 
 if __name__ == '__main__':
