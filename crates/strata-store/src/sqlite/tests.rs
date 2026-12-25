@@ -106,6 +106,75 @@ async fn stale_log_loses_the_election() -> Result<(), Box<dyn std::error::Error>
 }
 
 #[tokio::test]
+async fn raft_append_truncates_only_uncommitted_conflicts() -> Result<(), Box<dyn std::error::Error>>
+{
+    use crate::{RaftEntryOwner, RaftLogEntry, RaftStore};
+    use sqlx::{ConnectOptions, sqlite::SqliteConnectOptions};
+
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("raft.db");
+    let options = SqliteConnectOptions::new().filename(&path);
+    let mut fixture = options.clone().create_if_missing(true).connect().await?;
+    sqlx::raw_sql(strata_contracts::CLUSTER_SCHEMA)
+        .execute(&mut fixture)
+        .await?;
+    let mut store = RaftStore::open(&path).await?;
+    let entry = |term, index, owner, payload| RaftLogEntry {
+        term,
+        index,
+        owner,
+        payload,
+    };
+    let committed = entry(1, 1, RaftEntryOwner::Strata, b"committed");
+    let uncommitted = entry(1, 2, RaftEntryOwner::Nephos, b"uncommitted");
+    let tail = entry(1, 3, RaftEntryOwner::Blank, b"");
+    assert!(store.append(&[committed, uncommitted]).await?);
+
+    // Leave the committed entry unapplied to exercise the durable commit watermark.
+    sqlx::query("UPDATE raft_vote SET commit_index = 1, commit_term = 1 WHERE id = 1")
+        .execute(&mut fixture)
+        .await?;
+    let read_log = || {
+        sqlx::query_as::<_, (i64, i64, String, Vec<u8>)>(
+            "SELECT log_index, term, owner, payload FROM raft_log ORDER BY log_index",
+        )
+    };
+    let committed_row = (1, 1, "strata".to_owned(), b"committed".to_vec());
+    let initial_log = vec![
+        committed_row.clone(),
+        (2, 1, "nephos".to_owned(), b"uncommitted".to_vec()),
+        (3, 1, "blank".to_owned(), vec![]),
+    ];
+    assert!(store.append(&[uncommitted, tail]).await?);
+    assert_eq!(read_log().fetch_all(&mut fixture).await?, initial_log);
+
+    let replacement = entry(2, 2, RaftEntryOwner::Membership, b"replacement");
+    let forbidden = entry(2, 1, RaftEntryOwner::Blank, b"");
+    assert!(!store.append(&[forbidden, replacement]).await?);
+    assert_eq!(read_log().fetch_all(&mut fixture).await?, initial_log);
+
+    let invalid = entry(u64::MAX, 3, RaftEntryOwner::Blank, b"");
+    assert!(store.append(&[replacement, invalid]).await.is_err());
+    assert_eq!(read_log().fetch_all(&mut fixture).await?, initial_log);
+
+    assert!(store.append(&[committed, replacement]).await?);
+    store.close().await?;
+    fixture.close().await?;
+
+    let mut store = RaftStore::open(&path).await?;
+    assert!(!store.append(&[forbidden]).await?);
+    let mut reopened = options.connect().await?;
+    assert_eq!(
+        read_log().fetch_all(&mut reopened).await?,
+        vec![
+            committed_row,
+            (2, 2, "membership".to_owned(), b"replacement".to_vec()),
+        ],
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn reopening_node_db_preserves_enrolled_identity() {
     let dir = tempfile::tempdir().expect("create temporary directory");
     let path = dir.path().join("state/node.db");
