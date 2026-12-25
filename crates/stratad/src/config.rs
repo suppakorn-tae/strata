@@ -7,6 +7,28 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use thiserror::Error;
 
+pub(crate) trait ConfigSource {
+    async fn read(&self, path: &Path) -> io::Result<String>;
+}
+
+pub(crate) struct FileConfigSource;
+
+impl ConfigSource for FileConfigSource {
+    async fn read(&self, path: &Path) -> io::Result<String> {
+        tokio::fs::read_to_string(path).await
+    }
+}
+
+#[cfg(test)]
+pub(crate) struct FailingConfigSource(pub(crate) io::ErrorKind);
+
+#[cfg(test)]
+impl ConfigSource for FailingConfigSource {
+    async fn read(&self, _path: &Path) -> io::Result<String> {
+        Err(self.0.into())
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Config {
@@ -45,14 +67,14 @@ pub(crate) enum ConfigError {
 }
 
 impl Config {
-    pub(crate) async fn load(path: &Path) -> Result<Self, ConfigError> {
-        let contents =
-            tokio::fs::read_to_string(path)
-                .await
-                .map_err(|source| ConfigError::Read {
-                    path: path.to_owned(),
-                    source,
-                })?;
+    pub(crate) async fn load(path: &Path, source: &impl ConfigSource) -> Result<Self, ConfigError> {
+        let contents = source
+            .read(path)
+            .await
+            .map_err(|source| ConfigError::Read {
+                path: path.to_owned(),
+                source,
+            })?;
         let config: Self = toml::from_str(&contents).map_err(|source| ConfigError::Parse {
             path: path.to_owned(),
             source,

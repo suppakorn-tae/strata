@@ -10,7 +10,7 @@ use std::process::ExitCode;
 use clap::Parser;
 use thiserror::Error;
 
-use crate::config::Config;
+use crate::config::{Config, ConfigSource, FileConfigSource};
 
 #[derive(Parser)]
 #[command(version, about = "Run the Strata node daemon")]
@@ -40,7 +40,7 @@ enum StartupError {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
     let args = Args::parse();
-    match run(&args.config).await {
+    match run(&args.config, &FileConfigSource).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("stratad: {error}");
@@ -49,8 +49,8 @@ async fn main() -> ExitCode {
     }
 }
 
-async fn run(config_path: &Path) -> Result<(), StartupError> {
-    let config = Config::load(config_path).await?;
+async fn run(config_path: &Path, config_source: &impl ConfigSource) -> Result<(), StartupError> {
+    let config = Config::load(config_path, config_source).await?;
     let node_db = strata_store::NodeStore::open(&config.node_db_path()).await?;
     let socket_path = config.socket_path();
     let socket_error = |source| StartupError::LocalSocket {
@@ -66,4 +66,25 @@ async fn run(config_path: &Path) -> Result<(), StartupError> {
     };
     let cleanup = socket_file.remove(socket_path).await.map_err(socket_error);
     result.and(cleanup)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::FailingConfigSource;
+    use std::io::ErrorKind;
+
+    #[tokio::test]
+    async fn startup_propagates_injected_config_read_failure() {
+        let config_path = Path::new("strata.toml");
+        let config_source = FailingConfigSource(ErrorKind::PermissionDenied);
+
+        let error = run(config_path, &config_source).await.unwrap_err();
+
+        assert!(matches!(
+            error,
+            StartupError::Config(config::ConfigError::Read { path, source })
+                if path == config_path && source.kind() == ErrorKind::PermissionDenied
+        ));
+    }
 }
