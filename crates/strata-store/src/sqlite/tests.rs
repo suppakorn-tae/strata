@@ -3,6 +3,58 @@ use super::*;
 use sqlx::Connection;
 
 #[tokio::test]
+async fn reopening_raft_db_preserves_the_vote_for_a_term() -> Result<(), Box<dyn std::error::Error>>
+{
+    use crate::{RaftStore, RaftVote};
+    use sqlx::{ConnectOptions, sqlite::SqliteConnectOptions};
+
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("raft.db");
+    let candidate_a = "00000000-0000-0000-0000-000000000001";
+    let candidate_b = "00000000-0000-0000-0000-000000000002";
+    let mut bootstrap = SqliteConnectOptions::new()
+        .filename(&path)
+        .create_if_missing(true)
+        .connect()
+        .await?;
+    sqlx::raw_sql(strata_contracts::CLUSTER_SCHEMA)
+        .execute(&mut bootstrap)
+        .await?;
+    bootstrap.close().await?;
+
+    let mut store = RaftStore::open(&path).await?;
+    assert!(store.save_vote(4, None).await?);
+    assert!(store.grant_vote(4, candidate_a).await?);
+    store.close().await?;
+
+    let mut store = RaftStore::open(&path).await?;
+    assert_eq!(
+        store.load_vote().await?,
+        RaftVote {
+            term: 4,
+            voted_for: Some(candidate_a.to_owned())
+        }
+    );
+    assert!(!store.save_vote(4, None).await?);
+    assert!(!store.grant_vote(4, candidate_b).await?);
+    assert!(!store.grant_vote(3, candidate_a).await?);
+    assert!(store.grant_vote(4, candidate_a).await?);
+    assert!(store.grant_vote(5, candidate_b).await?);
+    store.close().await?;
+
+    let mut store = RaftStore::open(&path).await?;
+    assert_eq!(
+        store.load_vote().await?,
+        RaftVote {
+            term: 5,
+            voted_for: Some(candidate_b.to_owned())
+        }
+    );
+    assert!(!store.grant_vote(5, candidate_a).await?);
+    Ok(())
+}
+
+#[tokio::test]
 async fn reopening_node_db_preserves_enrolled_identity() {
     let dir = tempfile::tempdir().expect("create temporary directory");
     let path = dir.path().join("state/node.db");
