@@ -101,4 +101,8 @@ impl Config {
     pub(crate) fn node_db_path(&self) -> PathBuf {
         self.state_dir.join("node.db")
     }
+
+    pub(crate) fn socket_path(&self) -> &Path {
+        &self.socket_path
+    }
 }

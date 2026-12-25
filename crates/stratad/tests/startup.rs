@@ -94,3 +94,102 @@ fn malformed_socket_and_pki_settings_exit_before_opening_node_db() {
         );
     }
 }
+
+#[tokio::test]
+async fn local_health_requires_a_successfully_initialized_store() {
+    use std::io::ErrorKind;
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::Duration;
+
+    use tokio::{net::UnixStream, process::Command, time};
+    use tonic::{Code, Request, client::Grpc, transport::Endpoint};
+
+    #[derive(prost::Message)]
+    struct NodeStatusReport {
+        #[prost(string, tag = "8")]
+        strata_version: String,
+    }
+
+    let deadline = Duration::from_secs(5);
+
+    let dir = tempfile::tempdir().expect("create temporary directory");
+    let config = dir.path().join("strata.toml");
+    let state = dir.path().join("state");
+    let socket = dir.path().join("strata.sock");
+    fs::write(
+        &config,
+        format!("state_dir = {state:?}\nsocket_path = {socket:?}\n"),
+    )
+    .expect("write config");
+    // A regular file in place of the state directory fails even for root.
+    fs::write(&state, "blocked").expect("block state directory creation");
+    let mut daemon = Command::new(env!("CARGO_BIN_EXE_stratad"));
+    daemon
+        .current_dir(dir.path())
+        .arg("--config")
+        .arg(&config)
+        .kill_on_drop(true);
+    let output = time::timeout(deadline, daemon.output())
+        .await
+        .expect("stratad exits promptly after store failure")
+        .expect("run with the blocked state directory");
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("node.db"));
+    assert_eq!(
+        UnixStream::connect(&socket).await.unwrap_err().kind(),
+        ErrorKind::NotFound
+    );
+    fs::remove_file(&state).expect("unblock state directory creation");
+
+    let endpoint = Endpoint::from_shared(format!("unix:{}", socket.display())).unwrap();
+    let (peer, _) = UnixStream::pair().unwrap();
+    let is_root = peer.peer_cred().unwrap().uid() == 0;
+    for _ in 0..2 {
+        let mut child = daemon.spawn().expect("start stratad");
+        let channel = time::timeout(deadline, async {
+            loop {
+                if let Ok(channel) = endpoint.connect().await {
+                    break channel;
+                }
+                assert!(
+                    child.try_wait().unwrap().is_none(),
+                    "stratad exited during startup"
+                );
+                time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("successful startup must expose the local socket");
+
+        let mut client = Grpc::new(channel);
+        client.ready().await.unwrap();
+        let report = time::timeout(
+            deadline,
+            client.unary(
+                Request::new(()),
+                "/strata.v1.NodeAdminService/GetNodeStatus".parse().unwrap(),
+                tonic_prost::ProstCodec::<(), NodeStatusReport>::default(),
+            ),
+        )
+        .await
+        .expect("status RPC responds promptly");
+        if is_root {
+            assert_eq!(
+                report.unwrap().into_inner().strata_version,
+                env!("CARGO_PKG_VERSION")
+            );
+        } else {
+            assert_eq!(report.unwrap_err().code(), Code::PermissionDenied);
+        }
+        assert!(state.join("node.db").is_file());
+        assert_eq!(
+            fs::metadata(&socket).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        child.kill().await.expect("stop stratad abruptly");
+        assert_eq!(
+            UnixStream::connect(&socket).await.unwrap_err().kind(),
+            ErrorKind::ConnectionRefused
+        );
+    }
+}
