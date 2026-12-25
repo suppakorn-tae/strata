@@ -1014,7 +1014,7 @@
 "U26-C25": {"repo": "nephos-platform", "deps": ["N02-07"], "locks": ["U26"], "file": "v0.4.0/U26.md"},
 "I08-C25": {"repo": "nephos-platform", "deps": ["B26-restartOrb-errors", "B26-restartOrb-job", "B26-retryOrb-errors", "B26-retryOrb-job", "B26-startOrb-errors", "B26-startOrb-job", "B26-stopOrb-errors", "B26-stopOrb-job", "N07-04", "Q01-04", "U26-C25"], "locks": ["lab"], "file": "v0.4.0/I08.md"},
 "U26-C3": {"repo": "nephos-platform", "deps": ["N02-07"], "locks": ["U26"], "file": "v0.4.0/U26.md"},
-"I08-C3": {"repo": "nephos-platform", "deps": ["B26-restartOrb-errors", "B26-restartOrb-job", "B26-retryOrb-errors", "B26-retryOrb-job", "B26-startOrb-errors", "B26-startOrb-job", "B26-stopOrb-errors", "B26-stopOrb-job", "N07-04", "Q01-04", "U26-C3"], "locks": ["lab"], "file": "v0.4.0/I08.md"},
+"I08-C3": {"repo": "nephos-platform", "deps": ["B26-restartOrb-errors", "B26-restartOrb-job", "B26-retryOrb-errors", "B26-retryOrb-job", "B26-startOrb-errors", "B26-startOrb-job", "B26-stopOrb-errors", "B26-stopOrb-job", "B30-deleteOrb-handler", "N07-04", "Q01-04", "U26-C3"], "locks": ["lab"], "file": "v0.4.0/I08.md"},
 "U26-C34": {"repo": "nephos-platform", "deps": ["N02-07"], "locks": ["U26"], "file": "v0.4.0/U26.md"},
 "I08-C34": {"repo": "nephos-platform", "deps": ["B26-restartOrb-errors", "B26-restartOrb-job", "B26-retryOrb-errors", "B26-retryOrb-job", "B26-startOrb-errors", "B26-startOrb-job", "B26-stopOrb-errors", "B26-stopOrb-job", "N07-04", "Q01-04", "U26-C34"], "locks": ["lab"], "file": "v0.4.0/I08.md"},
 "U26-C38": {"repo": "nephos-platform", "deps": ["N02-07"], "locks": ["U26"], "file": "v0.4.0/U26.md"},
