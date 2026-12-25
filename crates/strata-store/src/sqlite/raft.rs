@@ -1,4 +1,4 @@
-//! Check vote eligibility and persist the current term and vote in raft.db.
+//! Check vote eligibility and persist votes and replicated log entries in raft.db.
 use crate::StoreError;
 use sqlx::{
     ConnectOptions, Connection, Row, SqliteConnection,
@@ -14,12 +14,39 @@ pub struct RaftVote {
     pub voted_for: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct RaftLogEntry<'a> {
+    pub term: u64,
+    pub index: u64,
+    pub owner: RaftEntryOwner,
+    pub payload: &'a [u8],
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum RaftEntryOwner {
+    Strata,
+    Nephos,
+    Membership,
+    Blank,
+}
+
+impl RaftEntryOwner {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Strata => "strata",
+            Self::Nephos => "nephos",
+            Self::Membership => "membership",
+            Self::Blank => "blank",
+        }
+    }
+}
+
 impl RaftStore {
-    /// Open a control node's already bootstrapped raft.db for vote persistence.
+    /// Open a control node's already bootstrapped raft.db.
     pub async fn open(path: &Path) -> Result<Self, StoreError> {
         SqliteConnectOptions::new()
             .filename(path)
-            // Make rollback-journal deletion durable before acknowledging a vote.
+            // Make rollback-journal deletion durable before acknowledging a write.
             .synchronous(SqliteSynchronous::Extra)
             .connect()
             .await
@@ -33,6 +60,68 @@ impl RaftStore {
 
     pub async fn close(self) -> Result<(), StoreError> {
         Ok(self.0.close().await?)
+    }
+
+    /// Persist a batch in log index order. Matching terms retain the existing
+    /// entries. A conflict truncates the suffix at the conflicting index.
+    /// Return false if any entry would replace committed or compacted history.
+    pub async fn append(&mut self, entries: &[RaftLogEntry<'_>]) -> Result<bool, StoreError> {
+        // Hold the write lock from reading the commit boundary through committing the batch.
+        let mut transaction = self.0.begin_with("BEGIN IMMEDIATE").await?;
+        let protected_index: i64 = sqlx::query_scalar(
+            "SELECT max(raft_vote.commit_index, raft_purged.last_index)
+             FROM raft_vote CROSS JOIN raft_purged
+             WHERE raft_vote.id = 1 AND raft_purged.id = 1",
+        )
+        .fetch_one(&mut *transaction)
+        .await?;
+
+        for entry in entries {
+            let index = i64::try_from(entry.index).map_err(|_| {
+                sqlx::Error::InvalidArgument(format!(
+                    "Raft log index {} exceeds SQLite INTEGER range",
+                    entry.index
+                ))
+            })?;
+            let term = i64::try_from(entry.term).map_err(|_| {
+                sqlx::Error::InvalidArgument(format!(
+                    "Raft term {} exceeds SQLite INTEGER range",
+                    entry.term
+                ))
+            })?;
+            let existing_term: Option<i64> =
+                sqlx::query_scalar("SELECT term FROM raft_log WHERE log_index = ?")
+                    .bind(index)
+                    .fetch_optional(&mut *transaction)
+                    .await?;
+
+            if existing_term == Some(term) {
+                continue;
+            }
+            if index <= protected_index {
+                transaction.rollback().await?;
+                return Ok(false);
+            }
+            if existing_term.is_some() {
+                sqlx::query("DELETE FROM raft_log WHERE log_index >= ?")
+                    .bind(index)
+                    .execute(&mut *transaction)
+                    .await?;
+            }
+
+            sqlx::query(
+                "INSERT INTO raft_log (log_index, term, owner, payload) VALUES (?, ?, ?, ?)",
+            )
+            .bind(index)
+            .bind(term)
+            .bind(entry.owner.as_str())
+            .bind(entry.payload)
+            .execute(&mut *transaction)
+            .await?;
+        }
+
+        transaction.commit().await?;
+        Ok(true)
     }
 
     pub async fn load_vote(&mut self) -> Result<RaftVote, StoreError> {

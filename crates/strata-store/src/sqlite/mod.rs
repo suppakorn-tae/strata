@@ -11,7 +11,7 @@ mod tests;
 mod workloads;
 
 use crate::StoreError;
-pub use raft::{RaftStore, RaftVote};
+pub use raft::{RaftEntryOwner, RaftLogEntry, RaftStore, RaftVote};
 use sqlx::SqliteConnection;
 pub use storage::PoolSample;
 
