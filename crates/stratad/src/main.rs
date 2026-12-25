@@ -13,7 +13,7 @@ use crate::config::Config;
 #[derive(Parser)]
 #[command(version, about = "Run the Strata node daemon")]
 struct Args {
-    /// TOML config with an absolute state_dir for node.db
+    /// TOML config with absolute state_dir and optional socket_path and pki_dir
     #[arg(long, value_name = "PATH", default_value = "/etc/strata/strata.toml")]
     config: PathBuf,
 }
