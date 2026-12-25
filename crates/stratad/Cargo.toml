@@ -8,14 +8,26 @@ license.workspace = true
 
 [dependencies]
 clap = { workspace = true, features = ["derive"] }
+prost.workspace = true
+prost-types.workspace = true
 serde = { workspace = true, features = ["derive"] }
 strata-store = { path = "../strata-store" }
 thiserror.workspace = true
-tokio = { workspace = true, features = ["fs", "macros", "rt", "signal"] }
+tokio = { workspace = true, features = ["fs", "macros", "net", "rt", "signal", "sync"] }
+tokio-stream = { workspace = true, features = ["net"] }
 toml.workspace = true
+tonic.workspace = true
+tonic-prost.workspace = true
+
+[build-dependencies]
+prost.workspace = true
+prost-types.workspace = true
+strata-contracts = { path = "../strata-contracts" }
+tonic-prost-build.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+tokio = { workspace = true, features = ["process", "time"] }
 
 [lints]
 workspace = true
