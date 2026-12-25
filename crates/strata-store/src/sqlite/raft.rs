@@ -68,21 +68,96 @@ impl RaftStore {
     pub async fn append(&mut self, entries: &[RaftLogEntry<'_>]) -> Result<bool, StoreError> {
         // Hold the write lock from reading the commit boundary through committing the batch.
         let mut transaction = self.0.begin_with("BEGIN IMMEDIATE").await?;
+        if !Self::append_in_transaction(&mut transaction, entries).await? {
+            transaction.rollback().await?;
+            return Ok(false);
+        }
+        transaction.commit().await?;
+        Ok(true)
+    }
+
+    /// Persist a follower append from a leader whose vote has already been checked.
+    /// Pass zero for both previous log fields when there is no previous entry.
+    /// Return false if the prefix or batch cannot be accepted.
+    pub async fn append_entries(
+        &mut self,
+        prev_log_term: u64,
+        prev_log_index: u64,
+        entries: &[RaftLogEntry<'_>],
+        leader_commit_index: u64,
+    ) -> Result<bool, StoreError> {
+        let (Ok(previous_index), Ok(previous_term)) =
+            (i64::try_from(prev_log_index), i64::try_from(prev_log_term))
+        else {
+            return Ok(false);
+        };
+        let mut last_index = prev_log_index;
+        for entry in entries {
+            if last_index.checked_add(1) != Some(entry.index) {
+                return Ok(false);
+            }
+            last_index = entry.index;
+        }
+
+        // Match the prefix, write the batch and persist the commit watermark atomically.
+        let mut transaction = self.0.begin_with("BEGIN IMMEDIATE").await?;
+        if Self::log_term_at(&mut transaction, previous_index).await? != Some(previous_term)
+            || !Self::append_in_transaction(&mut transaction, entries).await?
+        {
+            transaction.rollback().await?;
+            return Ok(false);
+        }
+
+        // A heartbeat confirms only its previous entry, even if the local log is longer.
+        let commit_index = sqlite_log_index(leader_commit_index.min(last_index))?;
+        let current_commit_index: i64 =
+            sqlx::query_scalar("SELECT commit_index FROM raft_vote WHERE id = 1")
+                .fetch_one(&mut *transaction)
+                .await?;
+        if commit_index > current_commit_index {
+            let Some(commit_term) = Self::log_term_at(&mut transaction, commit_index).await? else {
+                transaction.rollback().await?;
+                return Ok(false);
+            };
+            sqlx::query("UPDATE raft_vote SET commit_index = ?, commit_term = ? WHERE id = 1")
+                .bind(commit_index)
+                .bind(commit_term)
+                .execute(&mut *transaction)
+                .await?;
+        }
+
+        transaction.commit().await?;
+        Ok(true)
+    }
+
+    async fn log_term_at(
+        connection: &mut SqliteConnection,
+        index: i64,
+    ) -> Result<Option<i64>, StoreError> {
+        Ok(sqlx::query_scalar(
+            "SELECT term FROM raft_log WHERE log_index = ?1
+                 AND log_index > (SELECT last_index FROM raft_purged WHERE id = 1)
+             UNION ALL SELECT last_term FROM raft_purged WHERE id = 1 AND last_index = ?1",
+        )
+        .bind(index)
+        .fetch_optional(connection)
+        .await?)
+    }
+
+    async fn append_in_transaction(
+        transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        entries: &[RaftLogEntry<'_>],
+    ) -> Result<bool, StoreError> {
         let protected_index: i64 = sqlx::query_scalar(
             "SELECT max(raft_vote.commit_index, raft_purged.last_index)
              FROM raft_vote CROSS JOIN raft_purged
              WHERE raft_vote.id = 1 AND raft_purged.id = 1",
         )
-        .fetch_one(&mut *transaction)
+        .fetch_one(&mut **transaction)
         .await?;
 
         for entry in entries {
-            let index = i64::try_from(entry.index).map_err(|_| {
-                sqlx::Error::InvalidArgument(format!(
-                    "Raft log index {} exceeds SQLite INTEGER range",
-                    entry.index
-                ))
-            })?;
+            let index = sqlite_log_index(entry.index)?;
             let term = i64::try_from(entry.term).map_err(|_| {
                 sqlx::Error::InvalidArgument(format!(
                     "Raft term {} exceeds SQLite INTEGER range",
@@ -92,20 +167,19 @@ impl RaftStore {
             let existing_term: Option<i64> =
                 sqlx::query_scalar("SELECT term FROM raft_log WHERE log_index = ?")
                     .bind(index)
-                    .fetch_optional(&mut *transaction)
+                    .fetch_optional(&mut **transaction)
                     .await?;
 
             if existing_term == Some(term) {
                 continue;
             }
             if index <= protected_index {
-                transaction.rollback().await?;
                 return Ok(false);
             }
             if existing_term.is_some() {
                 sqlx::query("DELETE FROM raft_log WHERE log_index >= ?")
                     .bind(index)
-                    .execute(&mut *transaction)
+                    .execute(&mut **transaction)
                     .await?;
             }
 
@@ -116,11 +190,10 @@ impl RaftStore {
             .bind(term)
             .bind(entry.owner.as_str())
             .bind(entry.payload)
-            .execute(&mut *transaction)
+            .execute(&mut **transaction)
             .await?;
         }
 
-        transaction.commit().await?;
         Ok(true)
     }
 
@@ -200,6 +273,14 @@ impl RaftStore {
         transaction.commit().await?;
         Ok(up_to_date && saved)
     }
+}
+
+fn sqlite_log_index(index: u64) -> Result<i64, sqlx::Error> {
+    i64::try_from(index).map_err(|_| {
+        sqlx::Error::InvalidArgument(format!(
+            "Raft log index {index} exceeds SQLite INTEGER range"
+        ))
+    })
 }
 
 fn log_is_up_to_date(candidate: (u64, u64), local: (u64, u64)) -> bool {
