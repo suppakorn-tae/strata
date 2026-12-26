@@ -6,7 +6,7 @@ use sqlx::{
 };
 use std::path::Path;
 
-pub struct RaftStore(SqliteConnection);
+pub struct RaftStore(pub(super) SqliteConnection);
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct RaftVote {
@@ -320,7 +320,7 @@ impl RaftStore {
     }
 }
 
-fn sqlite_log_index(index: u64) -> Result<i64, sqlx::Error> {
+pub(super) fn sqlite_log_index(index: u64) -> Result<i64, sqlx::Error> {
     i64::try_from(index).map_err(|_| {
         sqlx::Error::InvalidArgument(format!(
             "Raft log index {index} exceeds SQLite INTEGER range"
