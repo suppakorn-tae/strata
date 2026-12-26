@@ -1,6 +1,7 @@
 //! Keep connections and SQL private to the SQLite implementation.
 mod cluster;
 mod identity;
+mod nephos;
 mod networking;
 mod node;
 mod raft;
@@ -11,6 +12,7 @@ mod tests;
 mod workloads;
 
 use crate::StoreError;
+pub use nephos::NephosApplyTransaction;
 pub use raft::{RaftEntryOwner, RaftLogEntry, RaftStore, RaftVote};
 use sqlx::SqliteConnection;
 pub use storage::PoolSample;
