@@ -2,7 +2,7 @@
 
 [Roadmap](../README.md)
 
-Enroll a worker, configure storage, enable a verified image and select placement. Race allocations. Confirm isolated networks, VIP takeover, nested reservation recovery and device inventory.
+Enroll a worker, configure storage, enable a verified image and select placement. Race allocations. Confirm isolated networks, guest VIP takeover, nested reservation recovery and device inventory.
 
 Area | Package | Tasks
 ---|---|---:
