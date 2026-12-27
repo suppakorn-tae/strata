@@ -4,7 +4,7 @@
 // client certificate: the new node has none yet. It pins the server with the
 // CA hash carried in the token, so it can't be tricked by a machine posing as
 // the cluster; the server checks the token (Strata CA, H-26) before
-// it signs anything. Run by `stratad join --token ... --disk ...` (A4).
+// it signs anything. Run by `stratad join --token ...` (A4).
 //
 // Token format: njt_<base62(cluster vip, CA SHA-256 prefix, token id, secret)>,
 // so the command needs no other address (like k3s's token with a CA hash).
@@ -38,8 +38,9 @@ message NodeFacts {
   uint32 grpc_port = 3;
   uint32 cpu_threads = 4;    // t_n (D-46)
   uint64 ram_mib = 5;        // M_n
-  // First --disk plus optional further --disk flags, one independent VG per input.
-  // Match the token exactly and reject aliases, overlaps and host data before writes.
+  // Always submit confirmed devices, one independent VG per input. For an
+  // unbound token discover and confirm locally. For a bound token require
+  // an exact ordered --disk match. Reject aliases, overlaps and host data.
   repeated AdditionalDisk additional_disks = 12;
   string disk_device = 6;    // disk or partition for VM disks (D-51)
   uint64 disk_bytes = 7;
