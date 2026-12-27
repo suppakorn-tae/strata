@@ -27,6 +27,10 @@ message InitRequest {
 message EnableNephosRequest {
   string request_id = 1;
   bool check_only = 2; // advisory, never reused as proof of emptiness
+  // Omit to share the Strata VIP. Check ClusterStatus.supports_nephos_vip
+  // before sending this field, including for check_only. Reject a changed
+  // request under the same ID. Validate all voters before committing enablement.
+  NephosVip nephos_vip = 3;
 }
 
 message EnableNephosResponse {
@@ -45,6 +49,6 @@ enum ActivationOutcome {
 
 message ActivationBlocker {
   string node_id = 1;
-  string kind = 2; // unreachable, incompatible, workload, volume, snapshot, network, image, task...
+  string kind = 2; // unreachable, incompatible, nephos_vip, workload, volume, snapshot, network, image, task...
   string resource_id = 3;
 }

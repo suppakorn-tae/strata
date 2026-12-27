@@ -101,8 +101,8 @@ Each row gives the syntax after `stratactl`. Brackets are optional, alternatives
 | --- | --- |
 | `init --name NAME --vip CIDR --interface IFACE --disk DEVICE [--node-name NAME] [--address IP]` | BootstrapService.Init on a fresh node. Split the VIP and prefix. Default node name to hostname and address to the unique matching management address on IFACE. Require an explicit address if ambiguous. Populate NodeFacts from host inventory and installed daemon settings. Confirm the persistent disk identity and capacity. Reject a mounted, in-use or system disk. |
 | `join-token --node NAME [--disk DEVICE ...] [--ttl DURATION] [--token-file PATH]` | ClusterService.CreateJoinToken on the leader. Omit devices for discovery and confirmation on the new host. For automation bind each distinct disk or partition in order. Reject overlapping devices and unsupported multi-device joins before initialization. Default 10m in seconds, subject to server policy. Return ID, expiry, CA fingerprint and one-time token as described below. |
-| `enable-nephos [--check]` | BootstrapService.EnableNephos on the leader. Check is advisory and uses a separate new request ID. Real activation requires confirmation. |
-| `cluster status [--quorum]` | ClusterService.GetStatus. Set require_quorum only with the flag. Print mode, VIP, leader, term, reachable voters, majority, quorum, commit index and as-of time. |
+| `enable-nephos [--check] [--nephos-vip CIDR --nephos-vlan ID]` | BootstrapService.EnableNephos on the leader. Check is advisory and uses a separate new request ID. Real activation requires confirmation. |
+| `cluster status [--quorum]` | ClusterService.GetStatus. Set require_quorum only with the flag. Print mode, Strata VIP, Nephos endpoint and VLAN when dedicated, leader, term, reachable voters, majority, quorum, commit index and as-of time. |
 | `cluster watch` | ClusterService.WatchLeadership with this node ID. Stream leadership events until interrupted. |
 | `cluster members` | ClusterService.GetStatus, one row per member. |
 | `cluster member show NODE_ID [--refresh-interfaces]` | ClusterService.GetStatus, select exact member. Set refresh_interfaces_node_id only on request, run that read on the leader. |
@@ -111,6 +111,20 @@ Each row gives the syntax after `stratactl`. Brackets are optional, alternatives
 | `cluster transfer NODE_ID` | ClusterService.TransferLeadership. Verify a reachable voter and quorum. Confirm and report returned leader and term. |
 | `cluster config show` | ClusterService.GetConfig. Show all configuration fields with units. |
 | `cluster config set OPTION...` | ClusterService.UpdateConfig. Read current config, overlay specified fields, validate the result and confirm. Send exactly the supplied field names in update_fields. |
+
+### Choose the Nephos address at activation
+
+Omit both flags to share the Strata management VIP. To use a separate tagged network, configure VLAN 20 on each potential leader and leave the service IP unassigned. For example, nodes use 192.168.10.11–13 on VLAN 10 and the Strata VIP is 192.168.10.100. On the leader run the check first, then confirm the same settings.
+
+```sh
+stratactl enable-nephos --check --nephos-vip 192.168.20.100/24 --nephos-vlan 20
+stratactl enable-nephos --nephos-vip 192.168.20.100/24 --nephos-vlan 20
+```
+
+The CLI must first read `supports_nephos_vip` from the leader. Refuse the dedicated mode on unsupported or mixed versions before sending either request. Require a pair, a distinct network and a usable unicast address. Reject overlapping subnets, duplicate addresses, invalid tags, ambiguous interfaces, missing routes and unqualified guards. Report blockers per voter. Resolve interfaces by tag on each node. Compute-only nodes lacking the second path stay out of promotion and leadership transfer.
+
+Recheck under the activation barrier. Commit the address, prefix and tag with the attempt. Reuse an ID only with identical inputs. Existing activations stay shared after migration. The endpoint is read-only after activation. A Nephos network failure leaves control traffic on the Strata VIP and never exposes the dashboard there in dedicated mode.
+
 
 Config options map to snake_case wire fields. Support `--name`, `--vip CIDR` (both vip_address and vip_prefix_len), `--voter-target N`, `--promotion-wait DURATION`, `--lease DURATION`, `--election-timeout DURATION`, `--drift-margin DURATION` (durations become *_ms fields) and `--underlay-mtu 1500|9000`. Reject an empty update and require lease plus drift margin strictly below election timeout. Cluster ID and update timestamp are read-only.
 

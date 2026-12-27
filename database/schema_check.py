@@ -73,6 +73,7 @@ good("INSERT INTO node_certificate VALUES (?,?,?,?,?,NULL)", "0a1b", U(23), U(13
 refused("skip preparation", "UPDATE cluster SET management_mode='nephos', activation_id=?", U(133))
 refused("prepare without durable attempt", "UPDATE cluster SET management_mode='preparing', activation_id=?", U(133))
 good("INSERT INTO activation_attempt (id, prepare_index) VALUES (?,?)", U(133), 3)
+assert db.execute("SELECT nephos_vip_address, nephos_vip_prefix_len, nephos_vlan_id FROM activation_attempt").fetchone() == (None, None, None)
 good("UPDATE cluster SET management_mode='preparing', activation_id=?", U(133))
 refused("release before committed outcome", "UPDATE cluster SET management_mode='standalone', activation_id=NULL")
 refused("enable before committed outcome", "UPDATE cluster SET management_mode='nephos'")
@@ -88,13 +89,24 @@ good("UPDATE cluster SET management_mode='standalone', activation_id=NULL")
 db.execute("COMMIT")
 refused("reuse a terminal request", "UPDATE cluster SET management_mode='preparing', activation_id=?", U(133))
 refused("rewrite a terminal outcome", "UPDATE activation_attempt SET outcome='enabled' WHERE id=?", U(133))
-good("INSERT INTO activation_attempt (id, prepare_index) VALUES (?,?)", U(134), 5)
+segmented = """INSERT INTO activation_attempt
+    (id, prepare_index, nephos_vip_address, nephos_vip_prefix_len, nephos_vlan_id)
+    VALUES (?, ?, ?, ?, ?)"""
+for address, prefix, vlan in [(None, 24, 20), ("", 24, 20), ("10.0.0.5", 24, 20),
+                              ("10.0.1.5", None, 20), ("10.0.1.5", 33, 20),
+                              ("10.0.1.5", 24, None), ("10.0.1.5", 24, 0), ("10.0.1.5", 24, 4095)]:
+    refused("invalid dedicated address", segmented, U(134), 5, address, prefix, vlan)
+good(segmented, U(134), 5, "10.0.1.5", 24, 20)
+refused("change VLAN during preparation", "UPDATE activation_attempt SET nephos_vlan_id=30 WHERE id=?", U(134))
 good("UPDATE cluster SET management_mode='preparing', activation_id=?", U(134))
 refused("finish at preparation index", "UPDATE activation_attempt SET finished_index=prepare_index, outcome='enabled' WHERE id=?", U(134))
 db.execute("BEGIN")
 good("UPDATE activation_attempt SET finished_index=6, outcome='enabled' WHERE id=?", U(134))
 good("UPDATE cluster SET management_mode='nephos'")
 db.execute("COMMIT")
+assert db.execute("""SELECT vip_address, nephos_vip_address, nephos_vip_prefix_len, nephos_vlan_id
+    FROM cluster JOIN activation_attempt ON activation_attempt.id=cluster.activation_id
+    WHERE management_mode='nephos' AND outcome='enabled'""").fetchone() == ("10.0.0.5", "10.0.1.5", 24, 20)
 refused("controller outage cannot reset mode", "UPDATE cluster SET management_mode='standalone', activation_id=NULL")
 good("INSERT INTO revoked_certificate VALUES (?,?,?,?)", "0a1b", U(23), T, T + 1)
 refused("removed member that still votes", "UPDATE member SET removed_at = ? WHERE node_id = ?", T, U(20))

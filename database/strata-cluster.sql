@@ -85,6 +85,15 @@ CREATE TABLE activation_attempt (
     finished_index INTEGER UNIQUE CHECK (finished_index > prepare_index),
     outcome        TEXT    CHECK (outcome IN ('aborted', 'enabled')),
     blockers       TEXT    NOT NULL DEFAULT '[]' CHECK (json_valid(blockers) AND json_type(blockers) = 'array'),
+    -- All NULL selects the management VIP. Strata validates IPv4 and routing before prepare.
+    nephos_vip_address TEXT,
+    nephos_vip_prefix_len INTEGER,
+    nephos_vlan_id INTEGER CHECK (
+        (nephos_vip_address IS NULL AND nephos_vip_prefix_len IS NULL AND nephos_vlan_id IS NULL)
+        OR (nephos_vip_address IS NOT NULL AND length(trim(nephos_vip_address)) > 0
+            AND nephos_vip_prefix_len IS NOT NULL AND nephos_vip_prefix_len BETWEEN 1 AND 32
+            AND nephos_vlan_id IS NOT NULL AND nephos_vlan_id BETWEEN 1 AND 4094)
+    ),
     CHECK ((finished_index IS NULL) = (outcome IS NULL)),
     CHECK (outcome IS 'aborted' OR json_array_length(blockers) = 0)
 ) STRICT;
@@ -132,8 +141,15 @@ WHEN (NEW.management_mode <> OLD.management_mode OR NEW.activation_id IS NOT OLD
 )
 BEGIN SELECT RAISE(ABORT, 'activation transition requires the matching recorded attempt and outcome'); END;
 
+CREATE TRIGGER activation_distinct_vip BEFORE INSERT ON activation_attempt
+WHEN NEW.nephos_vip_address = (SELECT vip_address FROM cluster WHERE id=1)
+BEGIN SELECT RAISE(ABORT, 'dedicated Nephos VIP must differ from the Strata VIP'); END;
+
 CREATE TRIGGER activation_attempt_immutable BEFORE UPDATE ON activation_attempt
 WHEN OLD.outcome IS NOT NULL OR OLD.id <> NEW.id OR OLD.prepare_index <> NEW.prepare_index
+  OR OLD.nephos_vip_address IS NOT NEW.nephos_vip_address
+  OR OLD.nephos_vip_prefix_len IS NOT NEW.nephos_vip_prefix_len
+  OR OLD.nephos_vlan_id IS NOT NEW.nephos_vlan_id
 BEGIN SELECT RAISE(ABORT, 'activation result and request identity are immutable'); END;
 
 -- Every node in the cluster (D-54). The id is the same as Nephos's node.id

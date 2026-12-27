@@ -149,3 +149,44 @@ class NodeMigrationTests(TestCase):
                         self.assertEqual(db.execute(
                             "UPDATE local_task SET reported_at=3000 WHERE status_seq<=2"
                         ).rowcount, 1)
+
+
+class ClusterVipMigrationTests(TestCase):
+    def test_existing_activations_keep_the_shared_vip(self):
+        migration = (DATABASE / "migrations/001_cluster_nephos_vip.sql").read_text()
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "raft.db"
+            with closing(connect(path)) as db:
+                db.executescript("""
+                    CREATE TABLE cluster (id INTEGER PRIMARY KEY, vip_address TEXT NOT NULL) STRICT;
+                    INSERT INTO cluster VALUES (1, '192.168.10.100');
+                    CREATE TABLE activation_attempt (
+                        id TEXT PRIMARY KEY, prepare_index INTEGER UNIQUE NOT NULL,
+                        finished_index INTEGER, outcome TEXT, blockers TEXT NOT NULL DEFAULT '[]'
+                    ) STRICT;
+                    CREATE TRIGGER activation_attempt_immutable BEFORE UPDATE ON activation_attempt
+                    WHEN OLD.outcome IS NOT NULL OR OLD.id <> NEW.id OR OLD.prepare_index <> NEW.prepare_index
+                    BEGIN SELECT RAISE(ABORT, 'immutable'); END;
+                    INSERT INTO activation_attempt VALUES ('done', 1, 2, 'enabled', '[]');
+                    INSERT INTO activation_attempt VALUES ('pending', 3, NULL, NULL, '[]');
+                """)
+                db.executescript("BEGIN IMMEDIATE;\n" + migration + "\nCOMMIT;")
+            with closing(connect(path)) as db:
+                rows = db.execute("""SELECT id, outcome, nephos_vip_address, nephos_vip_prefix_len,
+                                     nephos_vlan_id FROM activation_attempt ORDER BY prepare_index""")
+                self.assertEqual(rows.fetchall(), [('done', 'enabled', None, None, None),
+                                                   ('pending', None, None, None, None)])
+                with self.assertRaises(sqlite3.IntegrityError):
+                    db.execute("UPDATE activation_attempt SET outcome='aborted' WHERE id='done'")
+                with self.assertRaises(sqlite3.IntegrityError):
+                    db.execute("""UPDATE activation_attempt SET nephos_vip_address='192.168.20.100',
+                                  nephos_vip_prefix_len=24, nephos_vlan_id=20 WHERE id='pending'""")
+                db.execute("UPDATE activation_attempt SET outcome='aborted', finished_index=4 WHERE id='pending'")
+                insert = """INSERT INTO activation_attempt
+                            (id, prepare_index, nephos_vip_address, nephos_vip_prefix_len, nephos_vlan_id)
+                            VALUES ('new', 5, ?, 24, ?)"""
+                for address, vlan in [('192.168.10.100', 20), ('192.168.20.100', None)]:
+                    with self.assertRaises(sqlite3.IntegrityError):
+                        db.execute(insert, (address, vlan))
+                db.execute(insert, ('192.168.20.100', 20))
+                self.assertEqual(db.execute("PRAGMA integrity_check").fetchone(), ('ok',))
