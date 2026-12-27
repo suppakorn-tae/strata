@@ -2,7 +2,7 @@
 
 [Roadmap](../README.md)
 
-Activate once on an empty cluster. Sign in locally and via OIDC, switch projects, revoke membership and lose quorum. Keep authorized reads working. Replay events and exercise both cancellation outcomes.
+Activate separate empty clusters in shared and segmented mode. Verify one holder per address on the same leader, including after transfer. Sign in locally and via OIDC, switch projects, revoke membership and lose quorum. Keep authorized reads working. Replay events and exercise both cancellation outcomes.
 
 Area | Package | Tasks
 ---|---|---:

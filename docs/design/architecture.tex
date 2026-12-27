@@ -129,7 +129,7 @@ Final version, based on the design calls of 15 to 18 Dec 2026 and the decision l
 
 \section*{At a glance}
 \begin{tabularx}{\textwidth}{@{}>{\bfseries}p{20mm}Y@{}}
-Strata & A standalone infrastructure orchestrator. Root manages workloads, networks and storage with \code{stratactl}, even if Nephos has never been installed. Strata also forms the cluster: Raft, quorum, the leader and the virtual IP (D-54). It knows nothing about users. \\
+Strata & A standalone infrastructure orchestrator. Root manages workloads, networks and storage with \code{stratactl}, even if Nephos has never been installed. Strata also forms the cluster: Raft, quorum, the leader and the configured VIPs (D-54). It knows nothing about users. \\
 Nephos & The optional cloud layer on top of the Strata cluster: users, projects, VPCs, quotas, placement, monitoring and the dashboard. Nephos has no clustering of its own (D-54). It runs on the node that leads the Strata cluster and moves when the leadership moves (D-55). \\
 \end{tabularx}
 
@@ -154,7 +154,7 @@ Area & Key decision & IDs \\
 Roles & Nephos gives the orders and owns the business logic; Strata runs its own node and follows the newest order & H-7, H-9, H-40 \\
 Recovery & after a power loss, each node reconciles from its local spec and carries on as before & H-1, H-10 \\
 Failover & no VM failover; a dead node's VMs show as \emph{unknown} & H-5, H-6 \\
-Cluster & Strata runs Raft, quorum and the virtual IP, with 3 control nodes by default (configurable). The admin's choice of control nodes is a preference. With quorum, Strata can promote a healthy stand-in after the configured wait (5 minutes by default). Nephos runs on the leader's node, and every control node keeps a copy of its database through Strata's Raft log & D-54--D-57, D-59--D-61 \\
+Cluster & Strata manages Raft, quorum and service addresses, with 3 control nodes by default (configurable). The admin's choice of control nodes is a preference. With quorum, Strata can promote an eligible stand-in after the configured wait (5 minutes by default). Nephos runs on the leader's node, and every control node keeps a copy of its database through Strata's Raft log & D-54--D-57, D-59--D-61 \\
 Trust & Strata runs the cluster CA; a node joins with a one-time token and gets a 2-month certificate, which is revoked when the node is removed & H-26, H-27 \\
 Networking & one VXLAN segment per VPC, without EVPN; reserved ranges; a default VPC; virtual IPs that can move & D-40, H-13, H-16, H-50 \\
 Storage & local LVM thin pools; linked clones; backups off by default; an optional NAS & H-21, H-31, H-32, H-36 \\
@@ -313,25 +313,27 @@ Project & What it already does & Where Nephos v1 differs \\
 \node[grp,fit=(l4)(s4)(b4)] (h4) {};
 \draw[arw,{Latex[length=2.3mm,width=1.7mm]}-{Latex[length=2.3mm,width=1.7mm]},draw=raftC] (s1) -- (s2);
 \draw[arw,{Latex[length=2.3mm,width=1.7mm]}-{Latex[length=2.3mm,width=1.7mm]},draw=raftC] (s2) -- (s3);
-\node[lbl,anchor=south west,align=left,text=raftC!85!black] (cl) at ([yshift=2.5mm]h2.north west) {\textbf{Control nodes} (D-56): Raft voters, blue arrows;\\3 by default; the leader holds the virtual IP};
+\node[lbl,anchor=south west,align=left,text=raftC!85!black] (cl) at ([yshift=2.5mm]h2.north west) {\textbf{Control nodes} (D-56): Raft voters, blue arrows;\\3 by default, one leader for both paths};
 \begin{scope}[on background layer]\node[draw=raftC!40,fill=raftC!4,rounded corners=6pt,line width=.5pt,inner sep=2mm,fit=(h1)(h3)(cl)] (vg) {};\end{scope}
 \node[lbl,anchor=north east,align=right,text=raftC!85!black] (co) at (h4.east|-vg.north) {\textbf{Strata cluster} (D-54):\\every node is a member};
 \node[draw=raftC!55,rounded corners=8pt,line width=.7pt,dash pattern=on 4pt off 2pt,inner sep=2.5mm,fit=(vg)(h4)(co)] (cg) {};
 \node[ext] (u) at (0,70) {Browser\\[-1pt]{\scriptsize dashboard session}};
-\node[font=\sffamily\scriptsize\bfseries,text=white,fill=raftC,rounded corners=2pt,inner sep=2pt,anchor=south] (vip) at ([yshift=.6mm]h1.north) {virtual IP};
+\node[font=\sffamily\scriptsize\bfseries,text=white,fill=raftC,rounded corners=2pt,inner sep=2pt,anchor=south] (vip) at ([yshift=.6mm]h1.north) {Nephos endpoint};
 \draw[arw] (u) -- (vip);
+\node[nl,anchor=west,align=left] at (20,75) {Shared by default: Nephos uses the Strata VIP.\\Segmented: dashboard and API use the second VIP.};
+\node[nl,anchor=west,align=left,text=raftC!85!black] at (20,66) {VLAN 10: node IPs and Strata VIP for enrollment.\\VLAN 20: optional Nephos VIP on the same leader.};
 \draw[arw,draw=ordC] (n1) -- node[lbl,right=1mm,text=ordC!80!black,fill=none]{local} (s1);
 \draw[line width=.9pt,draw=ordC,rounded corners=3pt] (s1.west) -- (-23,8) -- (-23,-23) -- (124,-23);
 \foreach \i in {2,3,4}{\draw[arw,draw=ordC] (h\i.south|-0,-23) -- (h\i.south);}
 \node[lbl,anchor=north west,align=left,text=ordC!80!black] at ([xshift=-1mm]h1.south west|-0,-24.5) {\textbf{orders} (D-65): Nephos $\to$ the leader's Strata $\to$ the Strata on the workload's node\\Strata nodes talk gRPC over mTLS (D-80)};
 \node[prop,minimum width=40mm] (nas) at (124,-41) {\textbf{NAS share}, optional (H-32)\\[-1pt]{\footnotesize images, opt-in backups}};
 \end{tikzpicture}
-\figcap{\label{fig:layout}Every node is a member of the Strata cluster (D-54). Nodes 1 to 3 are control + compute nodes: Strata there votes in Raft, and the leader holds the virtual IP (D-54). Three is the default count and is configurable; the admin may name preferred ones (D-56, D-57). Nephos runs on the leader's node, here node 1, so requests on the virtual IP reach it there; if leadership moves, Nephos moves with it (D-55). Every control node keeps a copy of Nephos's database, written through Strata's Raft log (D-61). Every node runs VMs through Strata. Later nodes join the cluster as compute nodes, with no vote, and one is promoted if a voter is down for 5 minutes, by default (H-23, D-54, D-59). Orange lines carry orders: Nephos talks only to the Strata on its own node, which forwards each order to the node that runs the workload (D-65). The NAS is optional.}
+\figcap{\label{fig:layout}Every node is a member of the Strata cluster (D-54). Nodes 1 to 3 are control + compute nodes: Strata there votes in Raft, and the leader owns the service addresses (D-54). Three is the default count and is configurable; the admin may name preferred ones (D-56, D-57). Nephos runs on the leader's node, here node 1, where it serves the shared or dedicated address. Nephos follows the leader (D-55). Every control node keeps a copy of Nephos's database, written through Strata's Raft log (D-61). Every node runs VMs through Strata. Later nodes join the cluster as compute nodes, with no vote, and an eligible one may replace a voter after 5 minutes by default (H-23, D-54, D-59). Orange lines carry orders: Nephos talks only to the Strata on its own node, which forwards each order to the node that runs the workload (D-65). The NAS is optional.}
 \end{figbox}
 
 \textbf{Request path.} A user asks for ``an \code{n1.medium} in my lab VPC''. The request reaches Nephos on the leader's node through the configured Nephos address (D-55). Nephos checks the user's role and quota, places the VM (Section~\ref{sec:place}), saves the spec in its store through Strata's Raft log (D-61), and then hands the order to the Strata on its own node, the leader, which forwards it to Strata on the chosen node (D-65). Strata there saves the order to its local spec, builds the VM and reports its status back.
 
-\textbf{Failure path.} If a control + compute node dies, Strata on the other two still forms a majority, elects a leader and moves the virtual IP, even while Nephos is down (H-3, D-54). Strata on every node keeps running its VMs from the local spec (H-7, H-10). If the dead node was the leader, Nephos moves with the leadership to the new leader (D-55) and finds its database already there, because every control node keeps a copy (D-61).
+\textbf{Failure path.} If a control + compute node dies, Strata on the other two still forms a majority, elects a leader and moves the management VIP, even while Nephos is down (H-3, D-54). Strata on every node keeps running its VMs from the local spec (H-7, H-10). If the dead node was the leader, Nephos and its configured endpoint follow the new leader (D-55) and finds its database already there, because every control node keeps a copy (D-61).
 
 \keeptxt{90pt}
 \subsection{Who does what}
@@ -479,13 +481,13 @@ Every resource has its own state machine (H-25). In managed mode Nephos owns the
 \node[st]  (ctl)  at (88,-24) {\textbf{control + compute}\\{\scriptsize Raft voter in Strata}};
 \node[st]  (rm)   at (88,-56) {\textbf{removed}\\{\scriptsize certificate revoked (H-27)}};
 \draw[arw] (wait) -- node[lbl,right=1mm,align=left,pos=.4]{token accepted:\\certificate issued} (cmp);
-\draw[arw] ([yshift=1.5mm]cmp.east) -- node[lbl,above=1mm,align=center]{first 3 or preferred nodes,\\or a voter down 5 min:\\learner first, then voter} ([yshift=1.5mm]ctl.west);
+\draw[arw] ([yshift=1.5mm]cmp.east) -- node[lbl,above=1mm,align=center]{check all VIP paths\\before promotion:\\learner first, then voter} ([yshift=1.5mm]ctl.west);
 \draw[arw] (ctl) -- node[lbl,right=1mm]{removed by admin} (rm);
-\draw[arw] ([yshift=-1.5mm]ctl.west) -- node[lbl,below=1mm,align=center]{stand-in, once the preferred node\\is back and caught up (D-60)} ([yshift=-1.5mm]cmp.east);
+\draw[arw] ([yshift=-1.5mm]ctl.west) -- node[lbl,below=1mm,align=center]{stand-in, once the preferred node\\is eligible and caught up (D-60)} ([yshift=-1.5mm]cmp.east);
 \node[lbl,align=center,text=black!55] at (44,-40) {each change one at a time, quorum held};
 \draw[arw] (cmp.south) |- node[lbl,pos=.75,above=.5mm]{removed by admin} (rm.west);
 \node[grp,fit={(wait)(cmp)(ctl)(rm)(116,-56)(-22,-56)},inner sep=5pt,label={[glab]above:{Role, kept by Strata (H-23, H-27, D-54, D-56--D-60)}}] (rg) {};
-\node[lbl,anchor=north,align=center] at ([yshift=-1mm]rg.south) {Voter target by enrolled nodes $N$: $v(N)=N$ for $N\le 2$, else $3$ by default and configurable (D-56).\\The admin may name preferred voters (D-57) and rank them for leadership (D-58).\\If a voter is down for 5 minutes (default, configurable), Strata promotes a stand-in (D-59)\\and swaps the preferred node back as soon as it can (D-60).};
+\node[lbl,anchor=north,align=center] at ([yshift=-1mm]rg.south) {Voter target by enrolled nodes $N$: $v(N)=N$ for $N\le 2$, else $3$ by default and configurable (D-56).\\The admin may name preferred voters (D-57) and rank them for leadership (D-58).\\If a voter is down for 5 minutes (default, configurable), Strata seeks an eligible stand-in (D-59)\\with access to all VIP networks. Apply the same check on return (D-60).};
 \end{tikzpicture}
 \figcap{\label{fig:nodestate}Node role. Removing a node revokes its certificate, so it can no longer talk to the cluster (H-27).}
 \end{figbox}
@@ -617,7 +619,7 @@ Strata is one Rust binary per node, run as a systemd service rather than in a co
   \item \textbf{Deletes are final} (H-11). A VM deleted while its node was cut off is destroyed, disk included, as soon as the node reconnects.
   \item \textbf{Independent of Nephos} (H-7). Strata boots independently. When Nephos is down, VMs keep running untouched.
   \item \textbf{Workloads outlive Strata} (D-63). Every workload runs as its own process in its own systemd unit or scope, never as a child in Strata's service cgroup. systemd's default \code{KillMode=control-group} kills every process left in a unit's cgroup when the unit stops \cite{systemdkill}, so a Strata restart would take its children with it. All workload units sit under one slice, \code{strata.slice}, separate from \code{strata.service}: restarting the service leaves them running, and \code{systemctl stop strata.slice strata.service} stops everything Strata runs on the node. This applies to VMs on Cloud Hypervisor now, and to containers and microVMs in MVP 2. nftables rules and LVM volumes live in the kernel, so they stay as well. systemd restarts Strata if it crashes, and on startup Strata takes the running workloads back through its reconcile loop.
-  \item \textbf{Forms the cluster} (D-54). Strata on nodes 1 to 3 runs Raft: membership, quorum, leader election and the virtual IP on the leader (Section~\ref{sec:raft}). The cluster heals itself even while Nephos is down.
+  \item \textbf{Forms the cluster} (D-54). Strata on nodes 1 to 3 runs Raft: membership, quorum, leader election and the configured VIPs on the leader (Section~\ref{sec:raft}). The cluster heals itself even while Nephos is down.
 \end{itemize}
 
 \keeptxt{32pt}
@@ -625,7 +627,7 @@ Strata is one Rust binary per node, run as a systemd service rather than in a co
 \begin{itemize}
   \item \textbf{Orbs and Sparks: Cloud Hypervisor} (D-08). Sparks come in MVP 2 (D-53). Each VM is its own Cloud Hypervisor process in its own systemd unit, so restarting or upgrading Strata never touches a running VM, and Strata reattaches to it when it comes back (H-39, D-63).
   \item \textbf{Cubes: Podman} (D-09), in MVP 2 (D-53). Podman has no daemon, and containers run as root or as a normal user \cite{podman}. Each container runs under its own \code{conmon} monitor process in its own unit, so a Strata restart does not stop it (D-63).
-  \item \textbf{Networking: nftables} (D-08), with bridges and VXLAN (Section~\ref{sec:net}). Strata also does NAT and VRF egress routing and moves the cluster's virtual IP itself, with no keepalived, so there is no separate \code{nephos-node} agent (D-99). keepalived would run a second election beside Raft, and the two could disagree: the virtual IP would sit on one node while the leader runs on another, and nothing would report it. A NAT bug can now crash Strata on one node, but Raft fails over and the virtual IP follows the new leader.
+  \item \textbf{Networking: nftables} (D-08), with bridges and VXLAN (Section~\ref{sec:net}). Strata also does NAT and VRF egress routing and moves the configured service VIPs itself, with no keepalived, so there is no separate \code{nephos-node} agent (D-99). keepalived would run a second election beside Raft, and the two could disagree: the virtual IP would sit on one node while the leader runs on another, and nothing would report it. A NAT bug can now crash Strata on one node, but Raft fails over and the virtual IP follows the new leader.
 \end{itemize}
 
 \keeptxt{32pt}
@@ -638,7 +640,7 @@ A fresh Strata node has no dependency on Nephos, its database, a catalog or a da
 
 \begin{enumerate}
 \item On a fresh node, root runs \code{stratactl init} with the cluster name, VIP, interface and storage device. Strata generates the cluster identity and CA, creates the first voter and issues its certificate. One node is enough.
-\item Root uses \code{stratactl join-token} on the leader. A new member uses \code{stratad join}. Strata handles membership, renewal, revocation and failover. The same operations remain available after Nephos installation.
+\item Root uses \code{stratactl join-token} on the leader. A new member uses \code{stratad join} with the management VIP and CA pin carried in the token. Confirm discovered storage locally or supply the ordered device list bound to an automation token. Strata handles membership, renewal, revocation and failover. The same operations remain available after Nephos installation.
 \item Root selects the target host, imports a local file or URL, defines a network and volumes, and applies a workload spec through the local socket. Strata validates capacity, persists the spec and reconciles after restart. No account, project, cloud quota or Nephos scheduler is required. Local status, console, logs and tasks remain available. Standalone nodes keep bounded local metrics and do not wait for an external acknowledgement.
 \end{enumerate}
 
@@ -659,7 +661,7 @@ Strata upgrades one node at a time, control + compute nodes last, and can roll b
 
 \keeptxt{32pt}
 \subsection{Cluster: Raft in Strata}\label{sec:raft}\nobreak
-Strata holds the clustering (D-54): on the voters it keeps membership, quorum and the leader, and the leader holds the virtual IP (Section~\ref{sec:ha}). Nephos has no clustering. Raft commits a write once a majority of voters hold it, and a cluster of $v$ voters keeps working while a majority is alive \cite{raft}:
+Strata holds the clustering (D-54): on the voters it keeps membership, quorum and the leader, and the leader owns the service addresses (Section~\ref{sec:ha}). Nephos has no clustering. Raft commits a write once a majority of voters hold it, and a cluster of $v$ voters keeps working while a majority is alive \cite{raft}:
 \[
 q = \left\lfloor \tfrac{v}{2} \right\rfloor + 1, \qquad f = \left\lfloor \tfrac{v-1}{2} \right\rfloor .
 \]
@@ -677,7 +679,7 @@ Enrolled nodes $N$ & Default voters $v(N)$ & Majority $q$ & Can lose $f$ & Behav
 
 Two voters give no fault tolerance: a majority of 2 is both, so losing either one stops control changes. Quorum is computed from the committed voter set, including its unavailable members. Outages do not lower the required majority. The target is configurable (D-56). With five configured voters, the cluster can lose two.
 
-\textbf{Roles} (H-23, D-54, D-56--D-60). With one or two nodes, every node is a control + compute node and a Raft voter. From three nodes on, three nodes vote by default, even in large clusters. The admin can name which nodes should vote, e.g.\ always-on low-power ones; if none are named, the first three to join vote. Later nodes join as compute nodes. The admin's choice is a preference, not a fixed list: when the situation doesn't allow it, other nodes serve as control nodes (D-57). If a voter, preferred or not, is down for 5 minutes, Strata promotes a healthy compute node on its own (D-59), one change at a time and only while quorum holds: the new node joins as a non-voting learner, catches up on the log, and is then swapped in as a voter. The 5-minute wait is the default and is configurable, so a quick reboot doesn't cause a swap. ``Preferred'' means Strata restores the preferred set whenever it is possible, at any time (D-60): once a preferred node is back, healthy and caught up, it gets its vote back through the same learner-then-voter change, and the stand-in returns to compute. The Strata leader rechecks the roles on every join, leave or long absence. Each control node has a configurable leader rank (D-58): lower-ranked voters wait longer before calling an election, and when the highest-ranked voter is back and healthy, the current leader hands leadership to it. The virtual IP and Nephos move with the leadership (D-55). A preferred node that comes back regains its vote first (D-60), and then its rank applies. The Raft paper describes non-voting members catching up before a membership change \cite{raft}.
+\textbf{Roles} (H-23, D-54, D-56--D-60). With one or two nodes, every node is a control + compute node and a Raft voter. From three nodes on, three nodes vote by default, even in large clusters. The admin can name which eligible nodes should vote, e.g.\ always-on low-power ones; if none are named, the first three eligible nodes vote. Later nodes join as compute nodes. The admin's choice is a preference, not a fixed list: when the situation doesn't allow it, other eligible nodes serve as control nodes (D-57). If a voter, preferred or not, is down for 5 minutes, Strata promotes an eligible compute node with access to every configured VIP network (D-59), one change at a time and only while quorum holds: the new node joins as a non-voting learner, catches up on the log, and is then swapped in as a voter. The 5-minute wait is the default and is configurable, so a quick reboot doesn't cause a swap. ``Preferred'' means Strata restores the preferred set whenever it is possible, at any time (D-60): once a preferred node is back, eligible and caught up, it gets its vote back through the same learner-then-voter change, and the stand-in returns to compute. The Strata leader rechecks the roles on every join, leave or long absence. Each control node has a configurable leader rank (D-58): lower-ranked voters wait longer before calling an election, and when the highest-ranked voter is back, healthy and eligible, the current leader verifies its service networks before transferring leadership. All configured VIPs and Nephos follow the same leader (D-55). A preferred node that comes back regains its vote first (D-60), and then its rank applies. The Raft paper describes non-voting members catching up before a membership change \cite{raft}.
 
 \keepblk{32pt}
 \subsection{Joining and trust}
@@ -1243,7 +1245,7 @@ Power cut, all nodes & when power returns, each node reconciles from its local s
 Nephos down or broken & VMs keep running; \code{stratactl} still works; Nephos resends its state when it comes back & H-7, H-40 \\
 Strata restart, crash or upgrade & workloads keep running in their own units; systemd restarts Strata after a crash, and Strata reattaches to them & H-39, D-63 \\
 1 of 2 nodes dies & the survivor's VMs keep running; cluster writes stop without quorum & H-2 \\
-1 of 3+ nodes dies & quorum holds and control stays full. A voter that is down for 5 minutes (default, configurable), preferred or not, is replaced by a promoted compute node, and a preferred one takes its place back once it returns and catches up. Strata does this even while Nephos is down (D-59, D-60). If the dead node was the leader, the virtual IP and Nephos move to the new leader, which already has a copy of Nephos's data & H-3, H-23, D-54, D-55, D-59--D-61 \\
+1 of 3+ nodes dies & With quorum, Strata looks for an eligible replacement after the configured wait (5 minutes by default). If none can serve all configured networks, preserve the voter set and report reduced redundancy. Restore a preferred voter after catch-up and network checks. Strata does this even while Nephos is down (D-59, D-60). If the dead node was the leader, the configured VIPs and Nephos follow the new leader, which already has a copy of Nephos's data & H-3, H-23, D-54, D-55, D-59--D-61 \\
 The dead node's VMs & shown as \emph{unknown}, not stopped, and not restarted elsewhere (no VM failover, so no double start) & H-5, H-6 \\
 A node's disk dies & its VMs are lost unless they opted in to backups & H-21 \\
 The inter-node link drops & each side of a split VPC keeps working locally; cross-node traffic stops until the link returns & H-12 \\
@@ -1284,7 +1286,7 @@ VLAN 20 & \code{192.168.20.100} & Nephos VIP for dashboard, API and CLI clients.
   \item \textbf{Renew or close.} Set the permit deadline to send time plus $L$ only after that round receives current-term quorum acknowledgment. Use a fresh round after the takeover wait. Ignore late replies that would produce an expired permit. Advertise each VIP and send gratuitous ARP on its VLAN only after opening its guard \cite{rfc5227}. If the process pauses, crashes, or loses quorum, the kernel expires the permit independently. Address cleanup can follow when the daemon runs again.
 \end{enumerate}
 
-Strata requires $L + \text{margin} < E$, with defaults 4\,s, 0.5\,s and 6\,s respectively (D-87, D-104). The margin covers the qualified bound for clock divergence and queued frames after the kernel filter. Automatic VIP service is enabled only for the supported bare-metal path after qualification. If the guard or timing assumptions fail, leave the VIP closed. Recovery outside that operating envelope requires an administrator to confirm network or power isolation of the old holder before reassigning the address. Running workloads and local Strata diagnostics remain available on reachable nodes. Dashboard requests to the VIP may time out during the handoff.
+Strata requires $L + \text{margin} < E$, with defaults 4\,s, 0.5\,s and 6\,s respectively (D-87, D-104). The margin covers the qualified bound for clock divergence and queued frames after the kernel filter. Automatic VIP service is enabled only for the supported bare-metal path after qualification. If a path fails qualification, keep that address closed. Loss of the common lease closes every permit. Recovery outside that operating envelope requires an administrator to confirm network or power isolation of the old holder before reassigning the address. Running workloads and local Strata diagnostics remain available on reachable nodes. Dashboard requests to the VIP may time out during the handoff.
 
 \begin{figbox}
 \begin{tikzpicture}[x=1mm,y=1mm,lb/.style={lbl,minimum height=0pt}]
@@ -1292,15 +1294,15 @@ Strata requires $L + \text{margin} < E$, with defaults 4\,s, 0.5\,s and 6\,s res
 \foreach \x/\t in {15/{$t_0$},55/{$t_0+L$},85/{$t_0+E$}}{\draw[black!35,dash pattern=on 2pt off 1.5pt] (\x,-1.5) -- (\x,25); \node[font=\sffamily\footnotesize,text=inkA,below] at (\x,-1.5) {\t};}
 \node[font=\sffamily\small\bfseries,text=inkA,anchor=east] at (-2,18) {Old Strata leader};
 \node[font=\sffamily\small\bfseries,text=inkA,anchor=east] at (-2,7) {Successor};
-\node[dec,minimum height=7mm,minimum width=15mm,anchor=west,inner sep=0pt] at (0,18) {\scriptsize VIP};
-\node[dec,minimum height=7mm,minimum width=40mm,anchor=west,inner sep=0pt] at (15,18) {\scriptsize holds VIP, lease running};
-\node[prop,minimum height=7mm,minimum width=65mm,anchor=west,inner sep=0pt] at (55,18) {\scriptsize no VIP; writes can't commit};
-\node[ext,minimum height=7mm,minimum width=70mm,anchor=west,inner sep=0pt] at (15,7) {\scriptsize standby before VIP takeover};
-\node[dec,minimum height=7mm,minimum width=35mm,anchor=west,inner sep=0pt] at (85,7) {\scriptsize may advertise after quorum};
+\node[dec,minimum height=7mm,minimum width=15mm,anchor=west,inner sep=0pt] at (0,18) {\scriptsize VIPs};
+\node[dec,minimum height=7mm,minimum width=40mm,anchor=west,inner sep=0pt] at (15,18) {\scriptsize one lease for all VIPs};
+\node[prop,minimum height=7mm,minimum width=65mm,anchor=west,inner sep=0pt] at (55,18) {\scriptsize all permits closed, writes blocked};
+\node[ext,minimum height=7mm,minimum width=70mm,anchor=west,inner sep=0pt] at (15,7) {\scriptsize wait before opening either path};
+\node[dec,minimum height=7mm,minimum width=35mm,anchor=west,inner sep=0pt] at (85,7) {\scriptsize fresh lease required};
 \draw[decorate,decoration={brace,amplitude=1.5mm},draw=inkA!80,line width=.6pt] (55,26) -- node[lb,above=2mm]{gap during failover} (85,26);
 \node[lb,anchor=west] at (0,26) {quorum confirmed in the new term};
 \end{tikzpicture}
-\figcap{Illustrative timing. The old kernel permit expires first. The successor waits from quorum confirmation in its term, then takes a fresh lease before advertising. $L$, $E$ and the drift margin are configurable, 4\,s, 6\,s and 0.5\,s by default (D-87).}
+\figcap{One timeline governs the shared VIP or both segmented VIPs. All old permits expire before takeover. After the quorum wait, the successor takes a fresh lease and announces each ready address on its own VLAN. $L$, $E$ and the drift margin are configurable, 4\,s, 6\,s and 0.5\,s by default (D-87).}
 \end{figbox}
 
 % =====================================================================
@@ -1493,7 +1495,7 @@ H-5 & No VM failover: VMs live on their home node only & log \\
 H-6 & A dead node's VMs show as \emph{unknown}, not stopped & log \\
 H-11 & Deletes are final, including on reconnect, with no grace period and no undo & log \\
 H-12 & One inter-node link without redundancy; a split VPC keeps working locally & log \\
-H-23 & Nephos's state lives in SQLite. Roles are automatic: a new voter starts as a learner, and a dead voter is replaced by promotion, one change at a time while quorum holds. D-54 replaces its ``Raft inside Nephos'' part (Strata runs the Raft and the promotions), and D-56 replaces its voter counts & log \\
+H-23 & Nephos's state lives in SQLite. Roles are automatic: a new voter starts as a learner, and only an eligible learner may replace a failed voter, one change at a time while quorum holds. D-54 replaces its ``Raft inside Nephos'' part (Strata runs the Raft and the promotions), and D-56 replaces its voter counts & log \\
 D-12 & Nodes keep their management IPs. Strata owns a management VIP. Nephos shares it by default or uses a second VIP on a separate VLAN. No BGP & Tae, call \\
 D-38 & The leader holds all configured VIPs on one lease shorter than the election timeout ($L<E$); the new holder sends a gratuitous ARP & Tae, call \\
 D-87 & The lease $L$, election timeout $E$ and clock-drift margin are configurable, with defaults $L=4$\,s, $E=6$\,s and 0.5\,s & Tae, call \\
@@ -1502,10 +1504,10 @@ D-97 & One Strata status call reports the leader, which nodes are up and whether
 D-54 & Strata holds the clustering: Raft, membership, quorum, leader election, and failover of both configured addresses under one lease. Strata remains available when Nephos stops. Nephos is the cloud layer on top, with no clustering of its own. Nodes 1--3 are control + compute voters; later nodes join the cluster as compute nodes and are promoted as learners & Tae, call \\
 D-55 & Nephos follows the Strata leader. In segmented mode its dashboard, API and CLI endpoint listen only on the Nephos VIP & Tae, call \\
 D-56 & Control nodes (Raft voters): with 1 or 2 nodes, all of them; from 3 nodes on, 3 by default, even in large clusters. The count is configurable & Tae, call \\
-D-57 & The admin can name preferred control nodes; if none are named, the first 3 to join are the control nodes. This is a preference: when the situation doesn't allow it, other nodes serve as control nodes, and Strata restores the preferred set whenever it can (D-60) & Tae, call \\
-D-58 & Each control node has a configurable leader rank; lower-ranked voters wait longer before calling an election, and when the highest-ranked voter is back and healthy, the current leader hands leadership to it & Tae, call \\
+D-57 & The admin can name preferred control nodes; if none are named, the first 3 eligible nodes are the control nodes. This is a preference: when the situation doesn't allow it, other eligible nodes serve as control nodes, and Strata restores the preferred set whenever it can (D-60) & Tae, call \\
+D-58 & Each control node has a configurable leader rank; lower-ranked voters wait longer before calling an election, and when the highest-ranked voter is back, healthy and eligible, the current leader verifies its service networks before transferring leadership & Tae, call \\
 D-59 & When a control node, preferred or not, is down for 5 minutes, Strata promotes a healthy node with access to every configured VIP network if available: the node is added as a non-voting learner, catches up, and is then swapped in as a voter. The 5 minutes is the default and is configurable & Tae, call \\
-D-60 & ``Preferred'' means Strata restores the preferred control nodes whenever it is possible, at any time: when a preferred node is healthy and caught up again, it gets its vote back through the same learner-then-voter change, and the stand-in is demoted & Tae, call \\
+D-60 & ``Preferred'' means Strata restores the preferred control nodes whenever it is possible, at any time: when a preferred node is eligible and caught up again, it gets its vote back through the same learner-then-voter change, and the stand-in is demoted & Tae, call \\
 D-61 & Nephos's SQLite is replicated through Strata's Raft log: Nephos hands each write to Strata as a Raft entry; once a majority of control nodes has it on disk, the entry is committed and every control node applies it to its own copy; reads stay local. Entries are tagged by owner (Strata cluster state or Nephos data), each side applies only its own entries and keeps its own snapshots, and the log is compacted after snapshots so it doesn't grow without bound & Tae, call \\
 D-79 & The store sits behind one Rust trait, with each backend's settings in its own config: SQLite now, PostgreSQL possible later & Tae, call \\
 D-81 & Without PostgreSQL, the job queue is a plain jobs table and locks are lock rows in the store; this works because only the leader writes & Tae, call \\
@@ -1515,7 +1517,7 @@ D-86 & PostgreSQL's \code{JSONB} and \code{CIDR}/\code{INET} columns become \cod
 D-65 & Nephos sends orders only to the Strata on its own node, the leader; that Strata forwards each order to the Strata on the node that runs the workload. Nephos keeps no connections to other nodes & Tae, call \\
 D-80 & Strata nodes carry Raft messages, virtual IP moves and forwarded orders over gRPC with mutual TLS, the same stack as Nephos to Strata (D-22) & Tae, call \\
 D-98 & Strata uses openraft (async, on tokio; storage and network as traits); raft-rs is more proven but needs hand-written glue & Tae, call \\
-D-99 & Strata does NAT, VRF egress routing and the virtual IP itself; no keepalived and no separate \code{nephos-node} agent, so one election (Raft) decides who holds the virtual IP & Tae, call \\
+D-99 & Strata does NAT, VRF egress routing and the service VIPs itself, with no keepalived and no separate \code{nephos-node} agent, so one election (Raft) decides who holds the virtual IP & Tae, call \\
 D-100 & The dashboard stays in Next.js as a static export served by Nephos's Rust API on the same address; no separate Next.js server; axum checks the session cookie and redirects to sign-in & Tae, call \\
 D-111 & Every timestamp is stored in UTC; the dashboard shows times in each user's preferred time zone, a per-user setting & Tae \\
 D-101 & Strata's daemon crate is \code{stratad}, since \code{strata} is taken on crates.io; Strata stays the product name & Tae, call \\
@@ -1648,8 +1650,8 @@ D-17, D-39 & adoption by approval; Strata's CA; 1-day certificates, no revocatio
 D-19, D-20 & Nephos runs once; SQLite through Strata's Raft log & Nephos's own Raft (H-23); Nephos runs on the leader's node (D-55); its SQLite again goes through Strata's Raft log, a copy on every control node (D-61) & H-23, D-54, D-55, D-61 \\
 D-22 & ``Raft included'' in Strata's gRPC & dropped (H-23); Strata has Raft again (D-54) & H-23, D-54 \\
 H-23 & voters: 5 at 7 nodes or more & 3 by default, configurable; admin may name preferred ones & D-56, D-57 \\
-D-57 & the admin's picked nodes are the control nodes & a preference; other nodes serve when needed, and Strata promotes one if a voter is down for 5 minutes & D-57, D-59 \\
-D-47, D-48 & VIP on Nephos's Raft leader; compute nodes outside Nephos's Raft & Raft, quorum, promotion and the VIP in Strata; Nephos has no clustering & D-54 \\
+D-57 & the admin's picked nodes are the control nodes & a preference; other nodes serve when needed, and Strata checks eligibility after the promotion wait & D-57, D-59 \\
+D-47, D-48 & VIP on Nephos's Raft leader; compute nodes outside Nephos's Raft & Raft, quorum, promotion and service VIPs in Strata; Nephos has no clustering & D-54 \\
 D-23 & email channel for alerts & email becomes an SMTP provider, later; v1 alerts in the dashboard only & H-48 \\
 D-35 & admin grants a device to a project & same, with VFIO and placement rules & H-47 \\
 D-40 & FDB entries from Strata's Raft store & from the VPC config Nephos pushes & H-24, H-10 \\*
@@ -1673,7 +1675,7 @@ Fault to exercise & Required result \\
 \midrule
 \endhead
 Lose only the Nephos VLAN & Verify that clients lose Nephos access, management joins still work, no dashboard appears on management and a management-only node cannot be promoted. Restore the link and verify recovery on the current leader. \\
-Partition, stop or suspend the VIP holder & Observe both VLANs from independent hosts in segmented mode. Repeat with the default shared VIP. The old holder stops accepting, sourcing and answering for the VIP by its guard deadline. A successor appears only after the quorum wait and a fresh lease. No double reply or overlapping accepted VIP traffic. \\
+Partition, stop or suspend the VIP holder & Observe both VLANs from independent hosts in segmented mode. Repeat with the default shared VIP. The old holder stops accepting, sourcing and answering for each VIP by its guard deadline. A successor appears only after the quorum wait and a fresh lease. Verify at most one responding host per VIP and the same leader for both. Reject stale writes. \\
 Late acknowledgments, process restart, or voter replacement & Replaying a reply cannot extend an expired round. Restart begins closed. Membership and timing changes leave the guard closed until the new configuration has quorum. An unqualified kernel path never advertises. \\
 Remove a peer during transfer & Try new announcements and transfers with the removed certificate on a compute receiver. Deny them. An open transfer stops at the next window boundary. Drop the recipient's access to quorum and check the same fail-closed behaviour. \\
 Compact and recover a lagging learner & In standalone and managed mode, restore membership and all active owner data at one snapshot index, then replay only later entries. Compare resource state, the applied index and the preserved local vote. \\
