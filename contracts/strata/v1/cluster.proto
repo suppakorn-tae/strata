@@ -53,6 +53,8 @@ enum ManagementMode {
 
 message CreateJoinTokenRequest {
   string node_name = 1;
+  // Empty with no additional devices requests interactive discovery on the host.
+  // Otherwise bind the full ordered selection for unattended join.
   string disk_device = 2;
   repeated string additional_disk_devices = 4; // preserve order, require multi-pool capable peers
   uint32 ttl_s = 3;
@@ -63,6 +65,9 @@ message CreateJoinTokenResponse {
   string token = 2;
   string ca_sha256 = 3;
   google.protobuf.Timestamp expires_at = 4;
+  // Display the issuing cluster alongside the command (A4).
+  string cluster_name = 5;
+  string vip_address = 6;
 }
 
 message GetStatusRequest {
