@@ -101,6 +101,9 @@ message ClusterStatus {
   optional uint64 shared_image_free_bytes = 15; // absent when no NAS is mounted
   uint64 management_mode_index = 16; // log index of the current mode transition
   optional string activation_id = 17; // present for preparation and managed mode
+  // True only if every member understands segmented activation and fencing.
+  bool supports_nephos_vip = 18;
+  NephosVip nephos_vip = 19; // committed dedicated endpoint, absent when shared or standalone
 }
 
 message MemberStatus {
@@ -160,6 +163,14 @@ message LeadershipEvent {
 
 message GetConfigRequest {}
 
+// Optional second address on a separate tagged VLAN. Validate as a unit.
+// Resolve exactly one local interface by VLAN ID on each eligible host.
+message NephosVip {
+  string address = 1; // canonical unicast IPv4, outside the management subnet
+  uint32 prefix_len = 2; // 1..32
+  uint32 vlan_id = 3; // 1..4094
+}
+
 // strata-cluster.sql cluster.
 message ClusterConfig {
   string cluster_id = 1;
@@ -173,6 +184,8 @@ message ClusterConfig {
   uint64 drift_margin_ms = 9;      // default 500
   uint32 underlay_mtu = 10;        // 1500 or 9000 (D-41)
   google.protobuf.Timestamp updated_at = 11;
+  // Read-only from the enabled activation. Reject attempts to change it via UpdateConfig.
+  NephosVip nephos_vip = 12;
 }
 
 message UpdateConfigRequest {
