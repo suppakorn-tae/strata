@@ -5,8 +5,9 @@ mod snapshot;
 mod sqlite;
 
 pub use self::sqlite::{
-    ClusterStore, NephosApplyTransaction, NodeStore, PoolSample, RaftEntryOwner, RaftLogEntry,
-    RaftStore, RaftVote,
+    ClusterStore, InstallSnapshotChunk, InstallSnapshotMeta, InstallSnapshotSource,
+    NephosApplyTransaction, NodeStore, PoolSample, RaftEntryOwner, RaftLogEntry, RaftStore,
+    RaftVote, SnapshotPartMeta, StagedSnapshot, stage_install_snapshot,
 };
 pub use error::StoreError;
 pub use snapshot::{ClusterSnapshot, NodeIdentity, NodeSnapshot};
