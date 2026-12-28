@@ -1,14 +1,14 @@
 //! Verify proposal apply, rollback, and replay against a file-backed Nephos copy.
 use crate::{RaftEntryOwner, RaftLogEntry, RaftStore};
 use sqlx::{ConnectOptions, Connection, sqlite::SqliteConnectOptions};
+use std::{path::Path, process::Command};
 
-#[tokio::test]
-async fn committed_sqlite_proposal_applies_atomically_and_once()
--> Result<(), Box<dyn std::error::Error>> {
-    let dir = tempfile::tempdir_in(".")?;
-    let raft_path = dir.path().join("raft.db");
+async fn create_databases(
+    raft_path: &Path,
+    nephos_path: &Path,
+) -> Result<sqlx::SqliteConnection, sqlx::Error> {
     let mut raft_db = SqliteConnectOptions::new()
-        .filename(&raft_path)
+        .filename(raft_path)
         .create_if_missing(true)
         .connect()
         .await?;
@@ -17,9 +17,8 @@ async fn committed_sqlite_proposal_applies_atomically_and_once()
         .await?;
     raft_db.close().await?;
 
-    let nephos_path = dir.path().join("nephos.db");
     let mut nephos_db = SqliteConnectOptions::new()
-        .filename(&nephos_path)
+        .filename(nephos_path)
         .create_if_missing(true)
         .connect()
         .await?;
@@ -35,6 +34,27 @@ async fn committed_sqlite_proposal_applies_atomically_and_once()
     )
     .execute(&mut nephos_db)
     .await?;
+    Ok(nephos_db)
+}
+
+async fn record_change(
+    transaction: &mut super::NephosApplyTransaction<'_>,
+    payload: &[u8],
+) -> Result<(), crate::StoreError> {
+    sqlx::query("INSERT INTO applied_changes (payload) VALUES (?)")
+        .bind(payload)
+        .execute(&mut *transaction.connection)
+        .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn committed_sqlite_proposal_applies_atomically_and_once()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir_in(".")?;
+    let raft_path = dir.path().join("raft.db");
+    let nephos_path = dir.path().join("nephos.db");
+    let mut nephos_db = create_databases(&raft_path, &nephos_path).await?;
 
     let mut store = RaftStore::open(&raft_path).await?;
     let entry = RaftLogEntry {
@@ -60,13 +80,6 @@ async fn committed_sqlite_proposal_applies_atomically_and_once()
     );
     assert!(store.append_entries(3, 2, &[], 2).await?);
 
-    let apply = async |transaction: &mut super::NephosApplyTransaction<'_>, payload: &[u8]| {
-        sqlx::query("INSERT INTO applied_changes (payload) VALUES (?)")
-            .bind(payload)
-            .execute(&mut *transaction.connection)
-            .await?;
-        Ok(())
-    };
     let applied_position = || {
         sqlx::query_as::<_, (u64, u64)>(
             "SELECT raft_index, raft_term FROM store_applied WHERE id = 1",
@@ -82,7 +95,7 @@ async fn committed_sqlite_proposal_applies_atomically_and_once()
     .execute(&mut nephos_db)
     .await?;
     let error = store
-        .apply_committed_nephos(&nephos_path, entry, apply)
+        .apply_committed_nephos(&nephos_path, entry, record_change)
         .await
         .unwrap_err();
     assert!(error.to_string().contains("injected watermark failure"));
@@ -93,7 +106,7 @@ async fn committed_sqlite_proposal_applies_atomically_and_once()
         .await?;
 
     let applied = store
-        .apply_committed_nephos(&nephos_path, entry, apply)
+        .apply_committed_nephos(&nephos_path, entry, record_change)
         .await?;
     assert_eq!(applied, (2, 3));
     store.close().await?;
@@ -112,5 +125,78 @@ async fn committed_sqlite_proposal_applies_atomically_and_once()
         .await?;
     assert_eq!(applied_position().fetch_one(&mut nephos_db).await?, applied);
     assert_eq!(changes().fetch_all(&mut nephos_db).await?, [entry.payload]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn crash_before_apply_replays_committed_proposals_once()
+-> Result<(), Box<dyn std::error::Error>> {
+    const CRASH_RAFT_PATH: &str = "STRATA_TEST_CRASH_BEFORE_APPLY_RAFT_PATH";
+    const COMMITTED_EXIT: i32 = 17;
+    if let Some(path) = std::env::var_os(CRASH_RAFT_PATH) {
+        let mut store = RaftStore::open(Path::new(&path)).await?;
+        let first = RaftLogEntry {
+            term: 3,
+            index: 1,
+            owner: RaftEntryOwner::Nephos,
+            payload: b"first",
+        };
+        let entries = [
+            first,
+            RaftLogEntry {
+                index: 2,
+                owner: RaftEntryOwner::Blank,
+                payload: b"",
+                ..first
+            },
+            RaftLogEntry {
+                index: 3,
+                payload: b"second",
+                ..first
+            },
+            RaftLogEntry {
+                index: 4,
+                payload: b"uncommitted",
+                ..first
+            },
+        ];
+        assert!(store.append_entries(0, 0, &entries, 3).await?);
+        // Exit before applying or running any Rust or SQLite connection cleanup.
+        std::process::exit(COMMITTED_EXIT);
+    }
+
+    let dir = tempfile::tempdir_in(".")?;
+    let raft_path = dir.path().join("raft.db");
+    let nephos_path = dir.path().join("nephos.db");
+    let mut nephos_db = create_databases(&raft_path, &nephos_path).await?;
+    let status = Command::new(std::env::current_exe()?)
+        .arg("crash_before_apply_replays_committed_proposals_once")
+        .env(CRASH_RAFT_PATH, &raft_path)
+        .status()?;
+    assert_eq!(status.code(), Some(COMMITTED_EXIT));
+
+    let mut store = RaftStore::open(&raft_path).await?;
+    store
+        .recover_committed_nephos(&nephos_path, record_change)
+        .await?;
+    store.close().await?;
+
+    let mut store = RaftStore::open(&raft_path).await?;
+    store
+        .recover_committed_nephos(&nephos_path, async |_, _| {
+            panic!("already applied or uncommitted proposal reached the applier")
+        })
+        .await?;
+
+    let position: (u64, u64) =
+        sqlx::query_as("SELECT raft_index, raft_term FROM store_applied WHERE id = 1")
+            .fetch_one(&mut nephos_db)
+            .await?;
+    assert_eq!(position, (3, 3));
+    let changes: Vec<Vec<u8>> =
+        sqlx::query_scalar("SELECT payload FROM applied_changes ORDER BY rowid")
+            .fetch_all(&mut nephos_db)
+            .await?;
+    assert_eq!(changes, [b"first".as_slice(), b"second".as_slice()]);
     Ok(())
 }
