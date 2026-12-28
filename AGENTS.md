@@ -15,6 +15,7 @@ One agent can work through the plan. Start from this checkout. No sibling checko
 3. Run `python3 tools/mvp1/next.py --summary --count N` with N equal to free worker slots. Add `--all-repos` only for work spanning both repositories. Use the matching checkout for each task. The picker suggests work and never reserves it. Check for overlapping files, shared registries, lockfiles and lab use before dispatch. Leave spare slots idle if tasks conflict.
 4. The orchestrator coordinates claims and shared files. Recheck the issue after claiming. If GitHub writes are unavailable, coordinate locally and disclose that other sessions cannot see reservations. Give each worker one isolated worktree and a brief with its ID, allowed paths, dependency status, pass condition and test command. Workers follow their brief without picking another task, spawning workers or publishing independently.
 5. On completion collect the branch, revision, tests, outstanding risks and blockers. Check the integrated diff and rerun affected tests. Release the worker slot, refresh dependencies and dispatch only newly eligible work. A worker finishing does not close the issue. Follow the normal merge and evidence rules.
+6. Delegate review. In team mode the implementer does not review its own work and the orchestrator does not review in its place. Before merge, an independent reviewer — a worker or subagent that did not implement the task — checks the integrated diff against the brief, acceptance criteria and relevant tests. Send its findings to the implementing worker for fixes; the reviewer is read-only and does not edit, commit or publish. The orchestrator then confirms the reviewed revision is the one verified and merged.
 
 ### Team cycle reports
 
@@ -30,7 +31,7 @@ Use the actual model and effort when known. Keep blocker reasons in the status c
 
 ## Review scope
 
-For review requests, skip task selection and implementation setup. Start with the requested diff, its acceptance criteria and relevant tests. For routine development, check your own diff once. Skip a separate hotspot review unless requested or a concrete risk warrants it.
+For review requests, skip task selection and implementation setup. Start with the requested diff, its acceptance criteria and relevant tests. For routine solo development, check your own diff once. In team mode, review is delegated under the team protocol; the orchestrator still checks the integrated diff and verification before merging. Skip a separate hotspot review unless requested or a concrete risk warrants it.
 
 - For copy, styling or mechanical edits, verify the intended change and stop. For generated output, check the source change and regeneration result.
 - Expand only to answer a specific question about a plausible regression. Follow the affected caller, contract or state transition until the question is resolved. If order replay changes, check whether a restart can apply the same order twice.
@@ -61,7 +62,7 @@ Use a same-repository PR to main and link the issue in Development or with `Clos
 
 ## Merge when ready
 
-Unless the user asks to hold, the solo agent or team orchestrator should merge its assigned PR to main without asking again once it has reviewed the final diff, confirmed the work is ready, and verified that CI passed on the latest commit. Respect required reviews, unresolved feedback, branch protections and merge queues. Merge the verified commit only. If the PR changes, review the changes and check CI again. Confirm the merge on GitHub and report the result.
+Unless the user asks to hold, the solo agent or team orchestrator should merge its assigned PR to main without asking again once the final diff has been reviewed (in team mode, by the delegated independent reviewer), the work is confirmed ready, and CI passed on the latest commit. Respect required reviews, unresolved feedback, branch protections and merge queues. Merge the verified commit only. If the PR changes, review the changes and check CI again. Confirm the merge on GitHub and report the result.
 
 ## Work and handoff
 
