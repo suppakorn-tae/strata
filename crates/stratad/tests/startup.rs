@@ -101,6 +101,7 @@ async fn local_health_requires_a_successfully_initialized_store() {
     use std::os::unix::fs::PermissionsExt;
     use std::time::Duration;
 
+    use stratad::wire::{ProposeRequest, ProposeResponse};
     use tokio::{net::UnixStream, process::Command, time};
     use tonic::{Code, Request, client::Grpc, transport::Endpoint};
 
@@ -180,6 +181,30 @@ async fn local_health_requires_a_successfully_initialized_store() {
             );
         } else {
             assert_eq!(report.unwrap_err().code(), Code::PermissionDenied);
+        }
+        for (base_applied_index, root_status) in
+            [(None, Code::InvalidArgument), (Some(0), Code::Unavailable)]
+        {
+            client.ready().await.unwrap();
+            let result = time::timeout(
+                deadline,
+                client.unary(
+                    Request::new(ProposeRequest {
+                        base_applied_index,
+                        ..Default::default()
+                    }),
+                    "/strata.v1.StoreService/Propose".parse().unwrap(),
+                    tonic_prost::ProstCodec::<ProposeRequest, ProposeResponse>::default(),
+                ),
+            )
+            .await
+            .expect("proposal RPC responds promptly");
+            let expected = if is_root {
+                root_status
+            } else {
+                Code::PermissionDenied
+            };
+            assert_eq!(result.unwrap_err().code(), expected);
         }
         assert!(state.join("node.db").is_file());
         assert_eq!(

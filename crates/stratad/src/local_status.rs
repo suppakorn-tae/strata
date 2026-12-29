@@ -1,22 +1,21 @@
-//! Serve the root-only node status probe on the local Unix socket.
+//! Serve node status and Nephos proposals on the root-only local Unix socket.
 
 use strata_store::NodeStore;
+use stratad::{
+    store_service::LocalStoreService,
+    wire::{
+        GetNodeStatusRequest, NodeStatusReport,
+        node_admin_service_server::{NodeAdminService, NodeAdminServiceServer},
+        store_service_server::StoreServiceServer,
+    },
+};
 use tokio::{net::UnixListener, sync::Mutex};
 use tokio_stream::wrappers::UnixListenerStream;
 use tonic::{
     Request, Response, Status,
+    service::{Interceptor, Routes},
     transport::{Server, server::UdsConnectInfo},
 };
-
-use self::wire::{
-    GetNodeStatusRequest, NodeStatusReport,
-    node_admin_service_server::{NodeAdminService, NodeAdminServiceServer},
-};
-
-#[allow(dead_code, clippy::large_enum_variant)]
-mod wire {
-    tonic::include_proto!("strata.v1");
-}
 
 struct LocalStatus(Mutex<NodeStore>);
 
@@ -46,27 +45,43 @@ impl NodeAdminService for LocalStatus {
 pub(crate) async fn serve(
     listener: UnixListener,
     store: NodeStore,
+    proposals: LocalStoreService,
 ) -> Result<(), tonic::transport::Error> {
-    let service = NodeAdminServiceServer::new(LocalStatus(Mutex::new(store)));
-    let service =
-        tonic::service::interceptor::InterceptedService::new(service, |request: Request<()>| {
-            let uid = request
-                .extensions()
-                .get::<UdsConnectInfo>()
-                .and_then(|info| info.peer_cred)
-                .map(|cred| cred.uid());
-            if uid == Some(0) {
-                Ok(request)
-            } else {
-                Err(Status::permission_denied(
-                    "local node status requires a root peer",
-                ))
-            }
-        });
     Server::builder()
-        .add_service(service)
+        .add_routes(routes(store, proposals, |request| {
+            require_root(request, "local Nephos proposals require a root peer")
+        }))
         .serve_with_incoming(UnixListenerStream::new(listener))
         .await
+}
+
+pub(crate) fn routes(
+    store: NodeStore,
+    proposals: LocalStoreService,
+    authorize_proposal: impl Interceptor + Clone + Send + Sync + 'static,
+) -> Routes {
+    Routes::new(NodeAdminServiceServer::with_interceptor(
+        LocalStatus(Mutex::new(store)),
+        |request| require_root(request, "local node status requires a root peer"),
+    ))
+    .add_service(StoreServiceServer::with_interceptor(
+        proposals,
+        authorize_proposal,
+    ))
+}
+
+#[allow(clippy::result_large_err)]
+fn require_root(request: Request<()>, message: &'static str) -> Result<Request<()>, Status> {
+    let uid = request
+        .extensions()
+        .get::<UdsConnectInfo>()
+        .and_then(|info| info.peer_cred)
+        .map(|cred| cred.uid());
+    if uid == Some(0) {
+        Ok(request)
+    } else {
+        Err(Status::permission_denied(message))
+    }
 }
 
 #[cfg(test)]

@@ -1,15 +1,63 @@
 //! Apply and recover committed Nephos proposals on the control node's local copy.
 use super::raft::{RaftEntryOwner, RaftLogEntry, RaftStore, sqlite_log_index};
 use crate::StoreError;
-use sqlx::{
-    ConnectOptions, Connection, Sqlite, SqliteConnection, Transaction,
-    sqlite::{SqliteConnectOptions, SqliteSynchronous},
-};
-use std::path::Path;
+use rusqlite::{Connection, OpenFlags};
+use sqlx::SqliteConnection;
+use std::{io, path::Path};
+
+mod changeset;
+#[cfg(any(test, feature = "test-fixtures"))]
+mod fixtures;
+mod proposal;
+#[cfg(feature = "test-fixtures")]
+pub use fixtures::create_nephos_fixture;
+pub use proposal::{NephosProposal, NephosProposalError, NephosProposalRuntime};
 
 /// The transaction borrowed by the Nephos changeset applier in the SQLite adapter.
 pub struct NephosApplyTransaction<'a> {
-    connection: &'a mut SqliteConnection,
+    connection: &'a mut Option<Connection>,
+}
+
+impl NephosApplyTransaction<'_> {
+    /// Apply a SQLite session changeset inside the transaction that advances
+    /// `store_applied`. Conflicts abort apply and leave the position unchanged.
+    pub async fn apply_changeset(&mut self, changeset: &[u8]) -> Result<(), StoreError> {
+        let changeset = changeset.to_vec();
+        self.run(move |connection| changeset::apply(connection, &changeset))
+            .await
+    }
+
+    async fn run<T: Send + 'static>(
+        &mut self,
+        operation: impl FnOnce(&Connection) -> Result<T, StoreError> + Send + 'static,
+    ) -> Result<T, StoreError> {
+        let connection = self.connection.take().ok_or_else(|| {
+            StoreError::Database(Box::new(io::Error::other("Nephos transaction interrupted")))
+        })?;
+        // Keep SQLite off the async executor. If the caller drops this future,
+        // the worker's connection closes and rolls back any open transaction.
+        let (connection, result) = tokio::task::spawn_blocking(move || {
+            let result = operation(&connection);
+            (connection, result)
+        })
+        .await
+        .map_err(database_error)?;
+        *self.connection = Some(connection);
+        result
+    }
+
+    async fn begin(&mut self) -> Result<i64, StoreError> {
+        self.run(|connection| {
+            // Serialize the replay check with all changes to this copy.
+            connection.execute_batch("BEGIN IMMEDIATE")?;
+            Ok(connection.query_row(
+                "SELECT raft_index FROM store_applied WHERE id = 1",
+                [],
+                |row| row.get(0),
+            )?)
+        })
+        .await
+    }
 }
 
 impl RaftStore {
@@ -27,14 +75,13 @@ impl RaftStore {
             return Err(sqlx::Error::InvalidArgument("expected a Nephos log entry".into()).into());
         }
         let index = sqlite_log_index(entry.index)?;
-        let mut connection = open_nephos(nephos_path).await?;
-
-        // Serialize the replay check with all changes to this copy.
-        let mut transaction = connection.begin_with("BEGIN IMMEDIATE").await?;
-        let applied_index = nephos_applied_index(&mut transaction).await?;
+        let mut connection = Some(open_nephos(nephos_path).await?);
+        let mut transaction = NephosApplyTransaction {
+            connection: &mut connection,
+        };
+        let applied_index = transaction.begin().await?;
         let position = (entry.index, entry.term);
         if index <= applied_index {
-            transaction.rollback().await?;
             return Ok(position);
         }
 
@@ -66,17 +113,18 @@ impl RaftStore {
             sqlx::query_scalar("SELECT commit_index FROM raft_vote WHERE id = 1")
                 .fetch_one(&mut self.0)
                 .await?;
-        let mut connection = open_nephos(nephos_path).await?;
+        let mut connection = Some(open_nephos(nephos_path).await?);
 
         loop {
             // Another applier may have advanced this copy since the last transaction.
-            let mut transaction = connection.begin_with("BEGIN IMMEDIATE").await?;
-            let applied_index = nephos_applied_index(&mut transaction).await?;
+            let mut transaction = NephosApplyTransaction {
+                connection: &mut connection,
+            };
+            let applied_index = transaction.begin().await?;
             let Some((index, term, payload)) = self
                 .next_committed_nephos(applied_index, Some(commit_index))
                 .await?
             else {
-                transaction.rollback().await?;
                 return Ok(());
             };
             apply_nephos_entry(transaction, index, term, &payload, &mut apply).await?;
@@ -102,17 +150,20 @@ impl RaftStore {
     }
 }
 
-async fn open_nephos(path: &Path) -> Result<SqliteConnection, StoreError> {
-    SqliteConnectOptions::new()
-        .filename(path)
-        .synchronous(SqliteSynchronous::Extra)
-        .connect()
-        .await
-        .map_err(|source| StoreError::Open {
-            database: "nephos",
-            path: path.to_owned(),
-            source: Box::new(source),
-        })
+async fn open_nephos(path: &Path) -> Result<Connection, StoreError> {
+    let path = path.to_owned();
+    tokio::task::spawn_blocking(move || {
+        let connection = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)
+            .map_err(|source| StoreError::Open {
+                database: "nephos",
+                path,
+                source: Box::new(source),
+            })?;
+        connection.execute_batch("PRAGMA synchronous = EXTRA; PRAGMA foreign_keys = ON;")?;
+        Ok(connection)
+    })
+    .await
+    .map_err(database_error)?
 }
 
 async fn nephos_applied_index(connection: &mut SqliteConnection) -> Result<i64, StoreError> {
@@ -124,27 +175,35 @@ async fn nephos_applied_index(connection: &mut SqliteConnection) -> Result<i64, 
 }
 
 async fn apply_nephos_entry(
-    mut transaction: Transaction<'_, Sqlite>,
+    mut transaction: NephosApplyTransaction<'_>,
     index: i64,
     term: i64,
     payload: &[u8],
     apply: impl AsyncFnOnce(&mut NephosApplyTransaction<'_>, &[u8]) -> Result<(), StoreError>,
 ) -> Result<(), StoreError> {
-    let mut target = NephosApplyTransaction {
-        connection: &mut transaction,
-    };
-    apply(&mut target, payload).await?;
-    let updated =
-        sqlx::query("UPDATE store_applied SET raft_index = ?, raft_term = ? WHERE id = 1")
-            .bind(index)
-            .bind(term)
-            .execute(target.connection)
-            .await?;
-    if updated.rows_affected() != 1 {
-        return Err(sqlx::Error::RowNotFound.into());
+    apply(&mut transaction, proposal::changeset(payload)?).await?;
+    transaction
+        .run(move |connection| {
+            let updated = connection.execute(
+                "UPDATE store_applied SET raft_index = ?, raft_term = ? WHERE id = 1",
+                (index, term),
+            )?;
+            if updated != 1 {
+                return Err(rusqlite::Error::QueryReturnedNoRows.into());
+            }
+            Ok(connection.execute_batch("COMMIT")?)
+        })
+        .await
+}
+
+fn database_error(error: impl std::error::Error + Send + Sync + 'static) -> StoreError {
+    StoreError::Database(Box::new(error))
+}
+
+impl From<rusqlite::Error> for StoreError {
+    fn from(error: rusqlite::Error) -> Self {
+        database_error(error)
     }
-    transaction.commit().await?;
-    Ok(())
 }
 
 #[cfg(test)]

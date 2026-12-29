@@ -6,7 +6,12 @@ edition.workspace = true
 publish.workspace = true
 license.workspace = true
 
+[features]
+test-fixtures = []
+
 [dependencies]
+fallible-streaming-iterator = "=0.1.9"
+rusqlite = { version = "=0.43.0", default-features = false, features = ["session"] }
 strata-contracts = { path = "../strata-contracts" }
 sqlx.workspace = true
 thiserror.workspace = true
