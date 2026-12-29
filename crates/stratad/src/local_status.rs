@@ -13,6 +13,7 @@ use tokio::{net::UnixListener, sync::Mutex};
 use tokio_stream::wrappers::UnixListenerStream;
 use tonic::{
     Request, Response, Status,
+    service::{Interceptor, Routes},
     transport::{Server, server::UdsConnectInfo},
 };
 
@@ -47,15 +48,26 @@ pub(crate) async fn serve(
     proposals: LocalStoreService,
 ) -> Result<(), tonic::transport::Error> {
     Server::builder()
-        .add_service(NodeAdminServiceServer::with_interceptor(
-            LocalStatus(Mutex::new(store)),
-            |request| require_root(request, "local node status requires a root peer"),
-        ))
-        .add_service(StoreServiceServer::with_interceptor(proposals, |request| {
+        .add_routes(routes(store, proposals, |request| {
             require_root(request, "local Nephos proposals require a root peer")
         }))
         .serve_with_incoming(UnixListenerStream::new(listener))
         .await
+}
+
+pub(crate) fn routes(
+    store: NodeStore,
+    proposals: LocalStoreService,
+    authorize_proposal: impl Interceptor + Clone + Send + Sync + 'static,
+) -> Routes {
+    Routes::new(NodeAdminServiceServer::with_interceptor(
+        LocalStatus(Mutex::new(store)),
+        |request| require_root(request, "local node status requires a root peer"),
+    ))
+    .add_service(StoreServiceServer::with_interceptor(
+        proposals,
+        authorize_proposal,
+    ))
 }
 
 #[allow(clippy::result_large_err)]

@@ -12,3 +12,7 @@ pub use self::sqlite::{
 };
 pub use error::StoreError;
 pub use snapshot::{ClusterSnapshot, NodeIdentity, NodeSnapshot};
+
+#[cfg(feature = "test-fixtures")]
+#[doc(hidden)]
+pub use self::sqlite::create_nephos_fixture;

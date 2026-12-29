@@ -1,11 +1,13 @@
 //! Serve Nephos proposals through an injected Raft runtime on the local socket.
 
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
 
-use strata_store::{NephosProposal, NephosProposalError, NephosProposalRuntime, RaftStore};
+use strata_store::{
+    NephosProposal, NephosProposalError, NephosProposalRuntime, RaftStore, StoreError,
+};
 use tokio::{sync::Mutex, time::timeout};
 use tonic::{Request, Response, Status};
 
@@ -22,6 +24,17 @@ pub struct LocalStoreService {
 }
 
 impl LocalStoreService {
+    /// Assemble the service for a managed control node with a live coordinator.
+    /// The caller supplies the coordinator and an existing Raft database.
+    pub async fn for_control_node(
+        state_dir: &Path,
+        runtime: impl NephosProposalRuntime + Send + 'static,
+        clock: impl Clock + Send + 'static,
+    ) -> Result<Self, StoreError> {
+        let raft = RaftStore::open(&state_dir.join("raft.db")).await?;
+        Ok(Self::new(raft, state_dir.join("nephos.db"), runtime, clock))
+    }
+
     /// Attach the control node's Raft coordinator and local database. The
     /// default service has no coordinator, as on a standalone daemon startup.
     pub fn new(

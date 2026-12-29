@@ -54,6 +54,7 @@ pub trait NephosProposalRuntime: Sync {
         entry: RaftLogEntry<'_>,
     ) -> impl Future<Output = Result<(), NephosProposalError>> + Send;
 
+    /// Apply through the borrowed transaction and propagate any changeset error.
     fn apply(
         &self,
         transaction: &mut NephosApplyTransaction<'_>,

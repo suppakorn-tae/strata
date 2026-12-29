@@ -3,11 +3,14 @@
 mod config;
 mod local_socket;
 mod local_status;
+#[cfg(test)]
+mod proposal_tests;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::Parser;
+use strata_store::{NodeStore, StoreError};
 use stratad::store_service::LocalStoreService;
 use thiserror::Error;
 
@@ -26,7 +29,7 @@ enum StartupError {
     #[error(transparent)]
     Config(#[from] config::ConfigError),
     #[error(transparent)]
-    NodeDb(#[from] strata_store::StoreError),
+    Store(#[from] StoreError),
     #[error("local socket {path:?}: {source}")]
     LocalSocket {
         path: PathBuf,
@@ -41,7 +44,13 @@ enum StartupError {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
     let args = Args::parse();
-    match run(&args.config, &FileConfigSource).await {
+    // Control-node startup can attach a proposal service when the Raft
+    // coordinator is available. The local daemon currently starts standalone.
+    match run(&args.config, &FileConfigSource, async |_| {
+        Ok(LocalStoreService::default())
+    })
+    .await
+    {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("stratad: {error}");
@@ -50,9 +59,24 @@ async fn main() -> ExitCode {
     }
 }
 
-async fn run(config_path: &Path, config_source: &impl ConfigSource) -> Result<(), StartupError> {
+async fn prepare_local_services(
+    config_path: &Path,
+    config_source: &impl ConfigSource,
+    proposals: impl AsyncFnOnce(&Path) -> Result<LocalStoreService, StoreError>,
+) -> Result<(Config, NodeStore, LocalStoreService), StartupError> {
     let config = Config::load(config_path, config_source).await?;
-    let node_db = strata_store::NodeStore::open(&config.node_db_path()).await?;
+    let node_db = NodeStore::open(&config.node_db_path()).await?;
+    let proposals = proposals(config.state_dir()).await?;
+    Ok((config, node_db, proposals))
+}
+
+async fn run(
+    config_path: &Path,
+    config_source: &impl ConfigSource,
+    proposals: impl AsyncFnOnce(&Path) -> Result<LocalStoreService, StoreError>,
+) -> Result<(), StartupError> {
+    let (config, node_db, proposals) =
+        prepare_local_services(config_path, config_source, proposals).await?;
     let socket_path = config.socket_path();
     let socket_error = |source| StartupError::LocalSocket {
         path: socket_path.to_owned(),
@@ -62,7 +86,7 @@ async fn run(config_path: &Path, config_source: &impl ConfigSource) -> Result<()
         .await
         .map_err(socket_error)?;
     let result = tokio::select! {
-        result = local_status::serve(listener, node_db, LocalStoreService::default()) => {
+        result = local_status::serve(listener, node_db, proposals) => {
             result.map_err(StartupError::ServeLocal)
         },
         result = tokio::signal::ctrl_c() => result.map_err(StartupError::WaitForShutdown),
@@ -82,7 +106,11 @@ mod tests {
         let config_path = Path::new("strata.toml");
         let config_source = FailingConfigSource(ErrorKind::PermissionDenied);
 
-        let error = run(config_path, &config_source).await.unwrap_err();
+        let error = run(config_path, &config_source, async |_| {
+            panic!("invalid config reached proposal setup")
+        })
+        .await
+        .unwrap_err();
 
         assert!(matches!(
             error,

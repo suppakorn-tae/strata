@@ -17,6 +17,8 @@ pub use install_snapshot::{
     InstallSnapshotChunk, InstallSnapshotMeta, InstallSnapshotSource, SnapshotPartMeta,
     StagedSnapshot, stage_install_snapshot,
 };
+#[cfg(feature = "test-fixtures")]
+pub use nephos::create_nephos_fixture;
 pub use nephos::{
     NephosApplyTransaction, NephosProposal, NephosProposalError, NephosProposalRuntime,
 };

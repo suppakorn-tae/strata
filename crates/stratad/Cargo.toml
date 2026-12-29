@@ -26,8 +26,11 @@ strata-contracts = { path = "../strata-contracts" }
 tonic-prost-build.workspace = true
 
 [dev-dependencies]
+hyper-util = { version = "=0.1.22", features = ["tokio"] }
+strata-store = { path = "../strata-store", features = ["test-fixtures"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["process", "time"] }
+tower = { version = "=0.5.3", features = ["util"] }
 
 [lints]
 workspace = true
