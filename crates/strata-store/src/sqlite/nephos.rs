@@ -7,6 +7,9 @@ use sqlx::{
 };
 use std::path::Path;
 
+mod proposal;
+pub use proposal::{NephosProposal, NephosProposalError, NephosProposalRuntime};
+
 /// The transaction borrowed by the Nephos changeset applier in the SQLite adapter.
 pub struct NephosApplyTransaction<'a> {
     connection: &'a mut SqliteConnection,
@@ -133,7 +136,7 @@ async fn apply_nephos_entry(
     let mut target = NephosApplyTransaction {
         connection: &mut transaction,
     };
-    apply(&mut target, payload).await?;
+    apply(&mut target, proposal::changeset(payload)?).await?;
     let updated =
         sqlx::query("UPDATE store_applied SET raft_index = ?, raft_term = ? WHERE id = 1")
             .bind(index)

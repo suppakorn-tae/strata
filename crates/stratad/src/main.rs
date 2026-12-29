@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::Parser;
+use stratad::store_service::LocalStoreService;
 use thiserror::Error;
 
 use crate::config::{Config, ConfigSource, FileConfigSource};
@@ -31,8 +32,8 @@ enum StartupError {
         path: PathBuf,
         source: std::io::Error,
     },
-    #[error("serve local status: {0}")]
-    ServeStatus(#[source] tonic::transport::Error),
+    #[error("serve local RPCs: {0}")]
+    ServeLocal(#[source] tonic::transport::Error),
     #[error("wait for shutdown: {0}")]
     WaitForShutdown(#[source] std::io::Error),
 }
@@ -61,7 +62,9 @@ async fn run(config_path: &Path, config_source: &impl ConfigSource) -> Result<()
         .await
         .map_err(socket_error)?;
     let result = tokio::select! {
-        result = local_status::serve(listener, node_db) => result.map_err(StartupError::ServeStatus),
+        result = local_status::serve(listener, node_db, LocalStoreService::default()) => {
+            result.map_err(StartupError::ServeLocal)
+        },
         result = tokio::signal::ctrl_c() => result.map_err(StartupError::WaitForShutdown),
     };
     let cleanup = socket_file.remove(socket_path).await.map_err(socket_error);

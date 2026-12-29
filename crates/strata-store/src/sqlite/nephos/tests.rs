@@ -1,5 +1,8 @@
 //! Verify proposal apply, rollback, and replay against a file-backed Nephos copy.
-use crate::{RaftEntryOwner, RaftLogEntry, RaftStore};
+use crate::{
+    NephosProposal, NephosProposalError, NephosProposalRuntime, RaftEntryOwner, RaftLogEntry,
+    RaftStore, StoreError,
+};
 use sqlx::{ConnectOptions, Connection, sqlite::SqliteConnectOptions};
 use std::{path::Path, process::Command};
 
@@ -45,6 +48,156 @@ async fn record_change(
         .bind(payload)
         .execute(&mut *transaction.connection)
         .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn stale_nephos_proposal_does_not_write() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir_in(".")?;
+    let raft_path = dir.path().join("raft.db");
+    let nephos_path = dir.path().join("nephos.db");
+    let mut nephos_db = create_databases(&raft_path, &nephos_path).await?;
+    let mut store = RaftStore::open(&raft_path).await?;
+    assert!(store.save_vote(3, None).await?);
+    let first = RaftLogEntry {
+        term: 3,
+        index: 1,
+        owner: RaftEntryOwner::Nephos,
+        payload: b"first",
+    };
+    assert!(store.append_entries(0, 0, &[first], 1).await?);
+    store
+        .apply_committed_nephos(&nephos_path, first, record_change)
+        .await?;
+
+    let error = store
+        .append_nephos_proposal(
+            &nephos_path,
+            NephosProposal {
+                leader_term: 3,
+                base_applied_index: 0,
+                changeset: b"stale",
+                request_id: "stale",
+                now_ms: 0,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, crate::NephosProposalError::StaleBase));
+
+    let log: Vec<(u64, u64, Vec<u8>)> =
+        sqlx::query_as("SELECT log_index, term, payload FROM raft_log ORDER BY log_index")
+            .fetch_all(&mut store.0)
+            .await?;
+    assert_eq!(log, [(1, 3, b"first".to_vec())]);
+    let commit: u64 = sqlx::query_scalar("SELECT commit_index FROM raft_vote WHERE id = 1")
+        .fetch_one(&mut store.0)
+        .await?;
+    assert_eq!(commit, 1);
+    let applied: (u64, u64) =
+        sqlx::query_as("SELECT raft_index, raft_term FROM store_applied WHERE id = 1")
+            .fetch_one(&mut nephos_db)
+            .await?;
+    assert_eq!(applied, (1, 3));
+    let changes: Vec<Vec<u8>> = sqlx::query_scalar("SELECT payload FROM applied_changes")
+        .fetch_all(&mut nephos_db)
+        .await?;
+    assert_eq!(changes, [b"first".to_vec()]);
+    Ok(())
+}
+
+struct TestRuntime<'a> {
+    raft_path: &'a Path,
+    match_indexes: &'a [u64],
+}
+
+impl NephosProposalRuntime for TestRuntime<'_> {
+    async fn check_leader(&self, _: u64) -> Result<(), NephosProposalError> {
+        Ok(())
+    }
+
+    async fn commit(
+        &self,
+        leader_term: u64,
+        _: RaftLogEntry<'_>,
+    ) -> Result<(), NephosProposalError> {
+        let mut raft = RaftStore::open(self.raft_path).await?;
+        raft.advance_commit_by_majority(leader_term, self.match_indexes)
+            .await?;
+        Ok(())
+    }
+
+    async fn apply(
+        &self,
+        transaction: &mut super::NephosApplyTransaction<'_>,
+        payload: &[u8],
+    ) -> Result<(), StoreError> {
+        record_change(transaction, payload).await
+    }
+}
+
+#[tokio::test]
+async fn proposal_retry_requires_commit_and_survives_a_leadership_change()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir_in(".")?;
+    let raft_path = dir.path().join("raft.db");
+    let nephos_path = dir.path().join("nephos.db");
+    let mut nephos = create_databases(&raft_path, &nephos_path).await?;
+    let mut raft = RaftStore::open(&raft_path).await?;
+    assert!(raft.save_vote(3, None).await?);
+    let request = |term, base, request_id, now_ms| NephosProposal {
+        leader_term: term,
+        base_applied_index: base,
+        changeset: b"changes",
+        request_id,
+        now_ms,
+    };
+    let mut runtime = TestRuntime {
+        raft_path: &raft_path,
+        match_indexes: &[0, 0],
+    };
+    let pending = raft
+        .propose_nephos(&nephos_path, request(3, 0, "first", 0), &runtime)
+        .await;
+    assert!(matches!(pending, Err(NephosProposalError::NotCommitted)));
+    let applied_index = || sqlx::query_scalar::<_, u64>("SELECT raft_index FROM store_applied");
+    assert_eq!(applied_index().fetch_one(&mut nephos).await?, 0);
+
+    let next = raft
+        .propose_nephos(&nephos_path, request(3, 0, "second", 1), &runtime)
+        .await;
+    assert!(matches!(next, Err(NephosProposalError::Pending)));
+    runtime.match_indexes = &[1, 0];
+    let committed = raft
+        .propose_nephos(&nephos_path, request(3, 0, "first", 2), &runtime)
+        .await?;
+    assert_eq!(committed, (1, 3));
+    assert_eq!(applied_index().fetch_one(&mut nephos).await?, 1);
+
+    raft.close().await?;
+    let mut raft = RaftStore::open(&raft_path).await?;
+    assert!(raft.save_vote(4, None).await?);
+    let fenced = raft
+        .propose_nephos(&nephos_path, request(3, 0, "first", 3), &runtime)
+        .await;
+    assert!(matches!(fenced, Err(NephosProposalError::NotLeader)));
+    let duplicate = raft
+        .propose_nephos(&nephos_path, request(4, 0, "first", 3), &runtime)
+        .await?;
+    assert_eq!(duplicate, committed);
+    let expired = raft
+        .propose_nephos(&nephos_path, request(4, 0, "first", 600_001), &runtime)
+        .await;
+    assert!(matches!(expired, Err(NephosProposalError::StaleBase)));
+
+    let count: u64 = sqlx::query_scalar("SELECT count(*) FROM raft_log")
+        .fetch_one(&mut raft.0)
+        .await?;
+    assert_eq!(count, 1);
+    let changes: Vec<Vec<u8>> = sqlx::query_scalar("SELECT payload FROM applied_changes")
+        .fetch_all(&mut nephos)
+        .await?;
+    assert_eq!(changes, [b"changes".to_vec()]);
     Ok(())
 }
 

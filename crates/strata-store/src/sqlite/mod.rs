@@ -17,7 +17,9 @@ pub use install_snapshot::{
     InstallSnapshotChunk, InstallSnapshotMeta, InstallSnapshotSource, SnapshotPartMeta,
     StagedSnapshot, stage_install_snapshot,
 };
-pub use nephos::NephosApplyTransaction;
+pub use nephos::{
+    NephosApplyTransaction, NephosProposal, NephosProposalError, NephosProposalRuntime,
+};
 pub use raft::{RaftEntryOwner, RaftLogEntry, RaftStore, RaftVote};
 use sqlx::SqliteConnection;
 pub use storage::PoolSample;

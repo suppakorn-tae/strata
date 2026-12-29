@@ -1,6 +1,14 @@
-//! Wall-clock providers for node code that needs timestamps.
+//! Local RPCs and wall-clock providers for the Strata daemon.
 
 use std::time::{Duration, SystemTime};
+
+pub mod store_service;
+
+#[doc(hidden)]
+#[allow(dead_code, clippy::large_enum_variant)]
+pub mod wire {
+    tonic::include_proto!("strata.v1");
+}
 
 /// Supplies wall-clock time for timestamps.
 pub trait Clock {
