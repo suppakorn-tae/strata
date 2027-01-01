@@ -632,7 +632,7 @@ Strata is one Rust binary per node, run as a systemd service rather than in a co
 
 \keeptxt{32pt}
 \subsection{Serial console}
-Every VM gets an always-on serial console in the dashboard, streamed from Strata over the mutual TLS link (H-38). It is the way in when SSH or cloud-init fails. The console shows the guest's own login prompt, so it needs a user with a password inside the VM, as on AWS and GCP. When creating an Orb, the user can set an optional console password; it goes in only as a hash through cloud-init and is never stored, like the VM password (D-32, D-107). If an Orb has only SSH keys and no console password, the Console tab says plainly that nobody can log in there, though boot messages still show (D-108). Cloud Hypervisor always has a 16550A serial port, and Strata routes it to a Unix socket instead of the default \code{null} \cite{chdev,chreadme}. Linux guests need \code{console=ttyS0} on their kernel command line; distro cloud images usually set it. A graphical console has to wait, because Cloud Hypervisor has no display device (H-38, Section~\ref{sec:chfacts}).
+Every VM gets an always-on serial console in the dashboard, streamed from Strata over the mutual TLS link (H-38). Boot output remains available when SSH fails. Managed images sign the default user in on ttyS0 automatically (D-107). Custom images retain their own prompt (D-108). Nephos never requests a console password. Treat write access as shell access. Keep viewers read-only, revoke input on authorization loss and terminate the prior shell before transferring control. Cloud Hypervisor always has a 16550A serial port, and Strata routes it to a Unix socket instead of the default \code{null} \cite{chdev,chreadme}. Linux guests need \code{console=ttyS0} on their kernel command line; distro cloud images usually set it. A graphical console has to wait, because Cloud Hypervisor has no display device (H-38, Section~\ref{sec:chfacts}).
 
 \keeptxt{32pt}
 \subsection{Standalone Strata and optional Nephos (D-113)}
@@ -1208,7 +1208,7 @@ A recipe installs software on a new Orb, at a version the user picks when creati
 \draw[arw] (m4.east) -- node[lbl,above=1mm]{hash only} (m4.east-|ci.west);
 \draw[arw] (ci) -- (orb);
 \end{tikzpicture}
-\figcap{Four ways into an Orb (D-31). When SSH fails, the serial console gets you in if the Orb has a console password (H-38, D-107).}
+\figcap{Choose SSH keys, a password or both (D-31). Reject an empty selection. With any key, the shared account has passwordless sudo even for password sessions. Password-only users enter their password for sudo.}
 \end{figbox}
 
 \keepblk{32pt}
@@ -1552,12 +1552,12 @@ H-30 & Built-in local accounts are the main way in and work with no SSO; SSO (e.
 D-75 & Nephos doesn't rely on the OIDC provider for project roles: OIDC is only another way to sign in, roles and memberships are kept in Nephos, and no groups claim is mapped onto roles & Tae \\
 D-77 & Project roles: a member creates, uses and deletes VMs, disks and networks in the project but can't add people or change quotas; an owner does both; a viewer can only look & Tae, call \\
 D-30 & Three account kinds: local, SSO, and IAM accounts inside one project; IAM accounts come in MVP 3 (D-62) & Tae \\
-D-31 & SSH into an Orb: generated key, saved keys, pasted key or password & Tae \\
+D-31 & Require saved, generated or pasted SSH keys, a password, or both. Keys grant account-wide passwordless sudo & Tae \\
 D-32 & Public keys are stored; the VM password goes in as a hash and is never stored & Tae, call \\
 D-76 & When Nephos generates an SSH key pair, the private key is shown once and never stored & Tae \\
 D-78 & A pasted public key is used for that Orb only; the dashboard doesn't offer to save it & Tae, call \\
-D-107 & An optional console password, set when creating an Orb, goes in only as a hash through cloud-init and is never stored, so the serial console can log in & Tae \\
-D-108 & The Console tab warns plainly when an Orb has only SSH keys and no console password & Tae \\
+D-107 & Managed images use serial autologin independent of SSH credentials & Tae \\
+D-108 & Custom images retain their own console login policy & Tae \\
 D-33 & No OpenBao, KMS or encrypted volumes for now & Tae \\
 H-42 & API tokens per user, optionally limited to one project, revocable at any time; the Nephos CLI keeps a token; both come in MVP 3 (D-64, D-106) & log \\
 \addlinespace[3pt]
