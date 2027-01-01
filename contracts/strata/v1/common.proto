@@ -112,9 +112,11 @@ message CloudInit {
   string hostname = 1;
   string default_user = 2;
   repeated string ssh_authorized_keys = 3;
-  string password_hash = 4;          // SHA-512 crypt of the console password; empty = SSH keys only (D-108)
+  string password_hash = 4;          // Legacy console hash. Never enable SSH with this field.
   repeated RecipeInstall recipes = 5; // D-29, D-91
   string user_data = 6;              // extra user-data (D-52)
+  string ssh_password_hash = 7;     // SHA-512 crypt. Empty disables SSH passwords.
+  bool console_autologin = 8;       // trusted managed images only, never client-selected
 }
 
 message RecipeInstall {
