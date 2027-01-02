@@ -12,12 +12,18 @@ A stable tag can only be used once. Choose application mode for a combined relea
 
 ## Before the first application release
 
-Complete [release provisioning](https://github.com/suppakorn-tae/strata/issues/178) and the [application release gates](CI.md). Restrict the release environment to reviewed main deployments. Configure its secrets `RELEASE_SIGNING_KEY` (Ed25519 private key in PEM format) and `CARGO_REGISTRY_TOKEN` (limited to the target packages). Publish the verified public key fingerprint independently. Confirm crate ownership and review first-publication permissions. Run rehearsal and inspect both artifacts. Only then set the repository Actions variable `APPLICATION_RELEASE_ENABLED` to `true`.
+Complete [release provisioning](https://github.com/suppakorn-tae/strata/issues/178) and the [application release gates](CI.md). Restrict the release environment to reviewed main deployments. Configure its secrets `RELEASE_SIGNING_KEY` (Ed25519 private key in PEM format) and `CARGO_REGISTRY_TOKEN` (limited to the target packages). Set the release environment variable `RELEASE_KEY_SHA256` to the lowercase SHA256 of the public PEM bytes produced by OpenSSL. Publish that fingerprint independently. Never put the private key in Git or issue comments.
+
+The **Release provisioning** workflow checks presence of the three settings on main without exposing values. Its summary also reports public registry entries. Presence alone cannot prove package ownership or authorization. A protected environment can require approval before it runs.
+
+Application releases include per-architecture SPDX inventories, GitHub provenance attestations and a signed checksum manifest covering the installer, public key, binaries, inventories and contracts. Use `gh attestation verify install.sh --repo suppakorn-tae/strata` to check the installer before executing it.
+
+Confirm crate ownership and review first-publication permissions. Run rehearsal and inspect both artifacts. Only then set the repository Actions variable `APPLICATION_RELEASE_ENABLED` to `true`.
 
 The workflow signs SHA256SUMS with a detached signature. Verify the public key through the trusted channel before verifying a release in a directory containing all its assets.
 
 ```sh
-openssl pkeyutl -verify -rawin -pubin -inkey public.pem -in SHA256SUMS -sigfile SHA256SUMS.sig
+openssl pkeyutl -verify -rawin -pubin -inkey strata-release.pem -in SHA256SUMS -sigfile SHA256SUMS.sig
 sha256sum --check SHA256SUMS
 ```
 
@@ -35,10 +41,18 @@ If publication stops partway through, preserve the GitHub tag and verify existin
 
 Today, build from the repository root with `cargo install --locked --path crates/stratad`. After registry publication, use `cargo install --locked stratad` for the executable only.
 
-The [Linux installer](https://github.com/suppakorn-tae/strata/issues/179) is a separate deliverable. Until it ships, releases use explicit tags and do not request the GitHub latest designation. The planned command requires a public repository and no custom domain.
+Application releases ship a version-pinned Linux AMD64 and ARM64 installer. Only application releases request GitHub's latest designation. After the first such release, the convenience command trusts GitHub to deliver the script.
 
 ```sh
 curl -fsSL https://github.com/suppakorn-tae/strata/releases/latest/download/install.sh | sudo sh
 ```
 
-The installer will verify the matching binary, install it at `/usr/local/bin/stratad`, configure `/etc/strata/strata.toml`, preserve `/var/lib/strata/` and enable `stratad.service`.
+To pin a release, replace `latest/download` with `download/vX.Y.Z`. For independent verification, download all release assets, check the SHA256 of `strata-release.pem` against the fingerprint from the trusted channel, use that key to verify the manifest above, then run `sudo sh install.sh`.
+
+The script requires systemd, curl, coreutils and OpenSSL 3. It verifies the signed manifest, binary digest and version before replacing `/usr/local/bin/stratad`. It preserves existing `/etc/strata/strata.toml` and state, replaces the service unit and restarts `stratad.service`. Put overrides in a systemd drop-in. The dynamic service user needs access to any custom paths. The defaults use systemd-managed `/var/lib/strata` and `/run/strata`.
+
+The installer writes numbered steps and the failing phase to stderr. Interactive terminals show cyan progress, green success, yellow preserved settings and red errors. Redirect stderr for plain logs or run `sudo env NO_COLOR=1 sh install.sh`. Follow daemon logs with `journalctl -u stratad.service -f`.
+
+## Rehearsal evidence
+
+Installer PRs test the packaged executable on both native architectures with disposable keys. Debian 13 containers verify the service unit and start the daemon directly. Ubuntu runners test service activation under systemd. Both check tampering and reinstallation. Record live Debian 13 systemd upgrades separately before closing [#179](https://github.com/suppakorn-tae/strata/issues/179).
