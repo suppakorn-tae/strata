@@ -1,6 +1,12 @@
 # Publish the exact tested contract from main and notify Nephos.
 name: Strata release
 on:
+  pull_request:
+    paths:
+      - packaging/install.sh
+      - ci/*installer*
+      - ci/sign_release.sh
+      - .github/workflows/release.yml
   workflow_dispatch:
     inputs:
       mode:
@@ -15,7 +21,7 @@ on:
         type: string
 permissions:
   contents: read
-concurrency: strata-release
+concurrency: strata-release-${{ github.event.pull_request.number || 'main' }}
 env:
   TAG: ${{ inputs.tag }}
 jobs:
@@ -48,7 +54,9 @@ jobs:
           fi
   build:
     needs: validate
-    if: inputs.mode != 'contract'
+    if: >-
+      !cancelled() && (github.event_name == 'pull_request' ||
+      (needs.validate.result == 'success' && inputs.mode != 'contract'))
     strategy:
       matrix:
         include:
@@ -66,25 +74,46 @@ jobs:
         env:
           ARCH: ${{ matrix.arch }}
         run: |
+          if [[ -z "$TAG" ]]; then
+            TAG=$(python3 -c 'import tomllib; print("v" + tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+          fi
+          echo "BUILD_TAG=$TAG" >> "$GITHUB_ENV"
           python3 ci/stage_release.py "$TAG" "$RUNNER_TEMP/staged"
           cd "$RUNNER_TEMP/staged"
           bash "$GITHUB_WORKSPACE/ci/verify_packages.sh" "$TAG"
           cp verify/target/release/stratad "$GITHUB_WORKSPACE/stratad-linux-$ARCH"
+      - name: Rehearse signed installation on Debian 13 and the systemd runner
+        env:
+          ARCH: ${{ matrix.arch }}
+          TAG: ${{ env.BUILD_TAG }}
+        run: bash ci/rehearse_installer.sh
+      - name: Generate SPDX inventory of the packaged Rust sources
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610
+        with:
+          path: ${{ runner.temp }}/staged/verify/crates
+          format: spdx-json
+          output-file: stratad-linux-${{ matrix.arch }}.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: stratad-linux-${{ matrix.arch }}
-          path: stratad-linux-${{ matrix.arch }}
+          path: |
+            stratad-linux-${{ matrix.arch }}
+            stratad-linux-${{ matrix.arch }}.spdx.json
           if-no-files-found: error
   publish:
     needs: [validate, build]
     if: >-
-      !cancelled() && needs.validate.result == 'success' &&
+      !cancelled() && github.event_name == 'workflow_dispatch' && needs.validate.result == 'success' &&
       (inputs.mode == 'contract' ||
        (inputs.mode == 'application' && needs.build.result == 'success' &&
         vars.APPLICATION_RELEASE_ENABLED == 'true'))
     environment: release
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -98,6 +127,11 @@ jobs:
         with:
           pattern: stratad-linux-*
           merge-multiple: true
+      - name: Require Cargo credentials before creating an application tag
+        if: inputs.mode == 'application'
+        env:
+          TOKEN_SET: ${{ secrets.CARGO_REGISTRY_TOKEN != '' }}
+        run: test "$TOKEN_SET" = true
       - name: Prepare release assets
         env:
           MODE: ${{ inputs.mode }}
@@ -106,7 +140,8 @@ jobs:
           git archive --format=tar.gz -o dist/strata-v1.tar.gz HEAD:contracts strata/v1
           cp contracts/strata.pb dist/
           if [[ "$MODE" == application ]]; then
-            cp stratad-linux-amd64 stratad-linux-arm64 dist/
+            cp stratad-linux-amd64 stratad-linux-arm64 stratad-linux-amd64.spdx.json stratad-linux-arm64.spdx.json dist/
+            exit 0
           fi
           cd dist
           sha256sum -- * > ../SHA256SUMS
@@ -116,18 +151,21 @@ jobs:
         if: inputs.mode == 'application'
         env:
           SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
-        run: |
-          cd dist
-          openssl pkeyutl -sign -rawin -inkey <(printf '%s' "$SIGNING_KEY") -in SHA256SUMS -out SHA256SUMS.sig
-          openssl pkey -in <(printf '%s' "$SIGNING_KEY") -pubout -out "$RUNNER_TEMP/public.pem"
-          openssl pkeyutl -verify -rawin -pubin -inkey "$RUNNER_TEMP/public.pem" -in SHA256SUMS -sigfile SHA256SUMS.sig
+          RELEASE_KEY_SHA256: ${{ vars.RELEASE_KEY_SHA256 }}
+        run: cd dist && bash ../ci/sign_release.sh
+      - name: Attest application assets
+        if: inputs.mode == 'application'
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a
+        with:
+          subject-path: dist/*
       - id: package
         env:
           GH_TOKEN: ${{ github.token }}
+          LATEST: ${{ inputs.mode == 'application' }}
         run: |
           echo "digest=$(sha256sum dist/strata.pb | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA"
-          gh release create "$TAG" --verify-tag --generate-notes --latest=false dist/*
+          gh release create "$TAG" --verify-tag --generate-notes --latest="$LATEST" dist/*
   crates:
     needs: publish
     if: inputs.mode == 'application'
