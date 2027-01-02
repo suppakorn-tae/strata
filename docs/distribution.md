@@ -57,4 +57,6 @@ The installer writes numbered steps and the failing phase to stderr. Interactive
 
 ## Rehearsal evidence
 
-Installer PRs test the packaged executable on both native architectures with disposable keys. Debian 13 containers verify the service unit and start the daemon directly. Ubuntu runners test service activation under systemd. Both check tampering and reinstallation. Record live Debian 13 systemd upgrades separately before closing [#179](https://github.com/suppakorn-tae/strata/issues/179).
+Installer PRs and application builds boot disposable Debian 13 QEMU guests on AMD64 and ARM64. Docker prepares the disk. The guest runs its own kernel and systemd as PID 1, without network access. A local transport fixture enforces versioned asset URLs. The installer performs the real signature, digest and executable checks using a disposable signing key.
+
+The first boot installs a baseline executable built from the same sources with a test-only 0.0.0 version. No fixture tag is created. Corrupting the candidate binary, manifest or signature must leave the baseline process and binary intact. A valid upgrade must restart the service, preserve the database inode, configuration and state, and install the exact candidate binary. The second boot must start the upgraded daemon automatically from the same disk. Both boots must emit success markers. This checks the installer lifecycle. It does not establish migration compatibility with an earlier public release.

@@ -1,17 +1,32 @@
 #!/usr/bin/env bash
-# Sign with a disposable test key. No release credentials or registry writes.
+# Build two real executables. The baseline version is a local fixture only.
 set -euo pipefail
 assets="$RUNNER_TEMP/assets"
-mkdir "$assets"
-cp "stratad-linux-$ARCH" "$assets/"
+mkdir -p "$assets/baseline" "$assets/candidate"
+cp "stratad-linux-$ARCH" "$assets/candidate/"
 (
-    cd "$assets"
+    cd "$RUNNER_TEMP/staged/verify"
+    sed -i 's/^version = ".*"$/version = "0.0.0"/' Cargo.toml
+    for f in crates/*/Cargo.toml; do
+        sed -i "s/version = \"=${TAG#v}\"/version = \"=0.0.0\"/g" "$f"
+    done
+    cargo build --offline --release -p stratad
+    test "$(target/release/stratad --version)" = 'stratad 0.0.0'
+    cp target/release/stratad "$assets/baseline/stratad-linux-$ARCH"
+    # Restore the candidate manifests for the release SBOM.
+    cp ../Cargo.lock ../Cargo.toml .
+    for f in crates/*/Cargo.toml; do cp "../$f" "$f"; done
+)
+(
     SIGNING_KEY=$(openssl genpkey -algorithm ED25519)
     export SIGNING_KEY
     RELEASE_KEY_SHA256=$(openssl pkey -in <(printf '%s' "$SIGNING_KEY") -pubout | sha256sum | cut -d' ' -f1)
     export RELEASE_KEY_SHA256
+    cd "$assets/baseline"
+    TAG=v0.0.0 bash "$GITHUB_WORKSPACE/ci/sign_release.sh"
+    cd "$assets/candidate"
     bash "$GITHUB_WORKSPACE/ci/sign_release.sh"
 )
-docker run --rm -e TAG -e ARCH -v "$assets:/assets" -v "$PWD/ci:/checks:ro" debian:13-slim \
-    bash -ec 'apt-get update -qq && apt-get install -y --no-install-recommends openssl systemd && bash /checks/test_installer.sh /assets'
-sudo env TAG="$TAG" ARCH="$ARCH" bash ci/test_installer.sh "$assets"
+printf '%s\n' "$TAG" > "$assets/tag"
+printf '%s\n' "$ARCH" > "$assets/arch"
+bash ci/debian_installer_vm.sh "$assets"

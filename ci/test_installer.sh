@@ -1,60 +1,77 @@
 #!/usr/bin/env bash
-# Disposable CI hosts only. Exercise the release installer against local signed assets.
+# Invoked only by systemd in the disposable guest. Preserve the disk across boots.
 set -euo pipefail
-assets=$1
-export assets
+exec >/dev/console 2>&1
+grep -q '^VERSION_ID="13"' /etc/os-release
+test "$(cat /proc/1/comm)" = systemd
+ARCH=$(cat /assets/arch)
+TAG=$(cat /assets/tag)
+test "$(dpkg --print-architecture)" = "$ARCH"
+echo "Debian 13 $ARCH, $(uname -r), $(systemctl --version | head -1)"
+trap 'journalctl -u stratad.service --no-pager -n 30 || true' ERR
+ready() {
+    for _ in {1..60}; do
+        if systemctl is-active --quiet stratad.service && [[ -S /run/strata/strata.sock && -s /var/lib/strata/node.db ]]; then
+            return 0
+        fi
+        sleep 1
+    done
+    return 1
+}
+preserved() {
+    grep -qx '# retained' /etc/strata/strata.toml
+    grep -qx keep /var/lib/strata/sentinel
+    test "$(stat -c %i /var/lib/strata/node.db)" = "$(cat /assets/db-inode)"
+    cmp "/assets/candidate/stratad-linux-$ARCH" /usr/local/bin/stratad
+    test "$(/usr/local/bin/stratad --version)" = "stratad ${TAG#v}"
+}
+if [[ -f /assets/installed ]]; then
+    systemctl is-enabled stratad.service
+    ready
+    preserved
+    echo "STRATA_VM_OK $ARCH reboot"
+    exit 0
+fi
 mock=$(mktemp -d)
 trap 'rm -rf "$mock"' EXIT
+# Replace only HTTPS transport. Require the exact versioned URL for each asset.
 cat > "$mock/curl" <<'MOCK'
 #!/usr/bin/env bash
 set -eu
 url=${!#}
-[[ "$url" == "https://github.com/suppakorn-tae/strata/releases/download/$TAG/"* ]]
-cp "$assets/${url##*/}" "${url##*/}"
+[[ "$url" == "https://github.com/suppakorn-tae/strata/releases/download/$EXPECTED_TAG/"* ]]
+cp "$ASSETS/${url##*/}" "${url##*/}"
 MOCK
 chmod +x "$mock/curl"
 export PATH="$mock:$PATH"
-if [[ -e /.dockerenv ]]; then
-    grep -q '^VERSION_ID="13"' /etc/os-release
-    # Docker has no systemd PID 1. Validate the unit and start the daemon directly.
-    ln -s /bin/true "$mock/systemctl"
-fi
-asset="$assets/stratad-linux-$ARCH"
-cp "$asset" "$mock/original"
-for target in "$asset" "$assets/SHA256SUMS" "$assets/SHA256SUMS.sig"; do
+export ASSETS=/assets/baseline EXPECTED_TAG=v0.0.0
+test ! -e /usr/local/bin/stratad
+sh "$ASSETS/install.sh" 2>"$mock/log" || { cat "$mock/log"; exit 1; }
+cat "$mock/log"
+grep -F "[OK] Strata v0.0.0 (linux/$ARCH) is active" "$mock/log"
+if grep -q $'\033' "$mock/log"; then exit 1; fi
+ready
+original=$(systemctl show -p MainPID --value stratad.service)
+stat -c %i /var/lib/strata/node.db > /assets/db-inode
+echo '# retained' >> /etc/strata/strata.toml
+echo keep > /var/lib/strata/sentinel
+export ASSETS=/assets/candidate EXPECTED_TAG="$TAG"
+for target in "$ASSETS/stratad-linux-$ARCH" "$ASSETS/SHA256SUMS" "$ASSETS/SHA256SUMS.sig"; do
     cp "$target" "$mock/clean"
     printf 'invalid' >> "$target"
-    if sh "$assets/install.sh" 2>"$mock/error"; then exit 1; fi
+    if sh "$ASSETS/install.sh" 2>"$mock/error"; then exit 1; fi
     grep -F '[ERROR]' "$mock/error"
     grep -F 'failed at step 3/5' "$mock/error"
     cp "$mock/clean" "$target"
-    test ! -e /usr/local/bin/stratad
+    cmp "/assets/baseline/stratad-linux-$ARCH" /usr/local/bin/stratad
+    test "$original" = "$(systemctl show -p MainPID --value stratad.service)"
 done
-sh "$assets/install.sh" 2>"$mock/log" || { cat "$mock/log"; exit 1; }
-cat "$mock/log"
-grep -F "[OK] Strata $TAG (linux/$ARCH) is active" "$mock/log"
-if grep -q $'\033' "$mock/log"; then exit 1; fi
-test "$(/usr/local/bin/stratad --version)" = "stratad ${TAG#v}"
-if [[ -e /.dockerenv ]]; then
-    systemd-analyze verify /etc/systemd/system/stratad.service
-    mkdir -p /var/lib/strata /run/strata
-    /usr/local/bin/stratad &
-    pid=$!
-fi
-for _ in {1..30}; do
-    [[ -S /run/strata/strata.sock ]] && break
-    sleep 1
-done
-test -S /run/strata/strata.sock
-test -s /var/lib/strata/node.db
-if [[ -e /.dockerenv ]]; then
-    kill -INT "$pid"
-    wait "$pid"
-fi
-echo '# retained' >> /etc/strata/strata.toml
-echo keep > /var/lib/strata/sentinel
-NO_COLOR=1 sh "$assets/install.sh" 2>"$mock/upgrade" || { cat "$mock/upgrade"; exit 1; }
+NO_COLOR=1 sh "$ASSETS/install.sh" 2>"$mock/upgrade" || { cat "$mock/upgrade"; exit 1; }
+cat "$mock/upgrade"
 grep -F '[KEEP]' "$mock/upgrade"
-grep -qx '# retained' /etc/strata/strata.toml
-grep -qx keep /var/lib/strata/sentinel
-cmp "$mock/original" /usr/local/bin/stratad
+ready
+test "$original" != "$(systemctl show -p MainPID --value stratad.service)"
+preserved
+touch /assets/installed
+sync
+echo "STRATA_VM_OK $ARCH upgrade"
