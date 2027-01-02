@@ -207,9 +207,13 @@ impl StoreService for LocalStoreService {
             let check_timeout = WAIT_APPLIED_ZERO_CHECK_TIMEOUT;
             #[cfg(test)]
             let check_timeout = self.zero_check_timeout.unwrap_or(check_timeout);
-            let state = timeout(check_timeout, reader.read_if_applied(request.min_index))
+            let cutoff = Instant::now() + check_timeout;
+            let state = timeout_at(cutoff, reader.read_if_applied(request.min_index))
                 .await
                 .map_err(|_| applied_deadline_exceeded())?;
+            if Instant::now() >= cutoff {
+                return Err(applied_deadline_exceeded());
+            }
             let state = state.transpose().ok_or_else(applied_deadline_exceeded)?;
             return state_response(state);
         }
