@@ -4,7 +4,8 @@ use crate::{
     RaftStore, RaftStoreState, StoreError,
 };
 use sqlx::{ConnectOptions, Connection, sqlite::SqliteConnectOptions};
-use std::{path::Path, process::Command};
+use std::{future::pending, path::Path, process::Command, time::Duration};
+use tokio::{sync::Notify, time::timeout};
 
 use super::fixtures::{create_databases, insert_changeset};
 
@@ -42,6 +43,93 @@ async fn store_state_reports_persisted_snapshot_positions() -> Result<(), Box<dy
             term: 5,
         }
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn store_state_retries_when_nephos_applies_between_reads()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir_in(".")?;
+    let raft_path = dir.path().join("raft.db");
+    let nephos_path = dir.path().join("nephos.db");
+    create_databases(&raft_path, &nephos_path)
+        .await?
+        .close()
+        .await?;
+    let mut raft = RaftStore::open(&raft_path).await?;
+    assert!(raft.save_vote(3, None).await?);
+    let changeset = insert_changeset(1, b"proposal")?;
+    let entry = RaftLogEntry {
+        term: 3,
+        index: 1,
+        owner: RaftEntryOwner::Nephos,
+        payload: &changeset,
+    };
+    let blank = RaftLogEntry {
+        index: 2,
+        owner: RaftEntryOwner::Blank,
+        payload: b"",
+        ..entry
+    };
+    let reader = raft.state_reader(&nephos_path);
+    let mut attempts = 0;
+    let state = reader
+        .read_consistent(async || {
+            attempts += 1;
+            if attempts == 1 {
+                assert!(raft.append_entries(0, 0, &[entry], 1).await?);
+                raft.apply_committed_nephos(&nephos_path, entry, apply_changeset)
+                    .await?;
+                assert!(raft.append_entries(3, 1, &[blank], 2).await?);
+            }
+            Ok(())
+        })
+        .await?;
+    assert_eq!(attempts, 2);
+    assert_eq!((state.commit_index, state.nephos_applied_index), (2, 1));
+    Ok(())
+}
+
+#[tokio::test]
+async fn wait_applied_wakes_on_replay_after_first_missed_read()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir_in(".")?;
+    let raft_path = dir.path().join("raft.db");
+    let nephos_path = dir.path().join("nephos.db");
+    create_databases(&raft_path, &nephos_path)
+        .await?
+        .close()
+        .await?;
+    let mut raft = RaftStore::open(&raft_path).await?;
+    let changeset = insert_changeset(1, b"proposal")?;
+    let entry = RaftLogEntry {
+        term: 3,
+        index: 1,
+        owner: RaftEntryOwner::Nephos,
+        payload: &changeset,
+    };
+    assert!(raft.append_entries(0, 0, &[entry], 1).await?);
+    raft.close().await?;
+
+    let reader = crate::RaftStateReader::new(&raft_path, &nephos_path);
+    let missed = Notify::new();
+    let wait = reader.wait_for_apply(1, async || {
+        // Start replay after the missed read and hold the fallback poll past the deadline.
+        missed.notify_one();
+        pending().await
+    });
+    let replay = async {
+        missed.notified().await;
+        RaftStore::open(&raft_path)
+            .await?
+            .recover_committed_nephos(&nephos_path, apply_changeset)
+            .await
+    };
+    let (state, ()) = timeout(Duration::from_secs(5), async {
+        tokio::try_join!(wait, replay)
+    })
+    .await??;
+    assert_eq!((state.commit_index, state.nephos_applied_index), (1, 1));
     Ok(())
 }
 
@@ -136,6 +224,44 @@ impl NephosProposalRuntime for TestRuntime<'_> {
     ) -> Result<(), StoreError> {
         transaction.apply_changeset(payload).await
     }
+}
+
+#[tokio::test]
+async fn proposal_reports_missing_nephos_as_database_error()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir_in(".")?;
+    let raft_path = dir.path().join("raft.db");
+    let nephos_path = dir.path().join("nephos.db");
+    create_databases(&raft_path, &nephos_path)
+        .await?
+        .close()
+        .await?;
+    let mut raft = RaftStore::open(&raft_path).await?;
+    assert!(raft.save_vote(3, None).await?);
+    let missing = dir.path().join("missing.db");
+    let error = raft
+        .propose_nephos(
+            &missing,
+            NephosProposal {
+                leader_term: 3,
+                base_applied_index: 0,
+                changeset: b"",
+                request_id: "",
+                now_ms: 0,
+            },
+            &TestRuntime {
+                raft_path: &raft_path,
+                match_indexes: &[1, 0],
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        NephosProposalError::Store(StoreError::Database(_))
+    ));
+    assert!(!missing.exists());
+    Ok(())
 }
 
 #[tokio::test]

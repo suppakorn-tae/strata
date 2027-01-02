@@ -141,7 +141,14 @@ impl RaftStore {
             });
         }
 
-        let applied = read_nephos_applied_index(nephos_path).await?;
+        let applied =
+            read_nephos_applied_index(nephos_path)
+                .await
+                .map_err(|error| match error {
+                    // Proposal admission has historically reported this as a database error.
+                    StoreError::Open { source, .. } => StoreError::Database(source),
+                    error => error,
+                })?;
         let pending: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM raft_log WHERE owner = 'nephos' AND log_index > ?)",
         )

@@ -7,12 +7,9 @@ use std::{
 
 use strata_store::{
     NephosProposal, NephosProposalError, NephosProposalRuntime, RaftStateReader, RaftStore,
-    StoreError,
+    RaftStoreState, StoreError,
 };
-use tokio::{
-    sync::Mutex,
-    time::{sleep, timeout},
-};
+use tokio::{fs, sync::Mutex, time::timeout};
 use tonic::{Request, Response, Status};
 
 use crate::{
@@ -24,7 +21,6 @@ use crate::{
 };
 
 const PROPOSE_TIMEOUT: Duration = Duration::from_secs(5);
-const APPLIED_POLL_INTERVAL: Duration = Duration::from_millis(20);
 
 #[derive(Default)]
 pub struct LocalStoreService {
@@ -33,6 +29,28 @@ pub struct LocalStoreService {
 }
 
 impl LocalStoreService {
+    /// Serve durable progress from the configured state directory when both stores exist.
+    pub async fn for_local_node(state_dir: &Path) -> Result<Self, StoreError> {
+        let raft_path = state_dir.join("raft.db");
+        let nephos_path = state_dir.join("nephos.db");
+        for (database, path) in [("raft", &raft_path), ("nephos", &nephos_path)] {
+            if !fs::try_exists(path)
+                .await
+                .map_err(|source| StoreError::Open {
+                    database,
+                    path: path.clone(),
+                    source: Box::new(source),
+                })?
+            {
+                return Ok(Self::default());
+            }
+        }
+        Ok(Self {
+            reader: Some(RaftStateReader::new(&raft_path, &nephos_path)),
+            ..Self::default()
+        })
+    }
+
     /// Assemble the service for a managed control node with a live coordinator.
     /// The caller supplies the coordinator and an existing Raft database.
     pub async fn for_control_node(
@@ -44,8 +62,7 @@ impl LocalStoreService {
         Ok(Self::new(raft, state_dir.join("nephos.db"), runtime, clock))
     }
 
-    /// Attach the control node's Raft coordinator and local database. The
-    /// default service has no coordinator, as on a standalone daemon startup.
+    /// Attach the control node's Raft coordinator and local database.
     pub fn new(
         raft: RaftStore,
         nephos_path: PathBuf,
@@ -63,25 +80,29 @@ impl LocalStoreService {
         }
     }
 
-    async fn read_state(&self) -> Result<StoreState, Status> {
-        let reader = self
-            .reader
+    fn state_reader(&self) -> Result<&RaftStateReader, Status> {
+        self.reader
             .as_ref()
-            .ok_or_else(|| Status::unavailable("local Nephos store is unavailable"))?;
-        let state = reader.read().await.map_err(|error| {
-            eprintln!("stratad: read local store state: {error}");
-            Status::internal("local store state read failed")
-        })?;
-        Ok(StoreState {
-            commit_index: state.commit_index,
-            nephos_applied_index: state.nephos_applied_index,
-            strata_applied_index: state.strata_applied_index,
-            nephos_snapshot_index: state.nephos_snapshot_index,
-            strata_snapshot_index: state.strata_snapshot_index,
-            purged_index: state.purged_index,
-            term: state.term,
-        })
+            .ok_or_else(|| Status::unavailable("local Nephos store is unavailable"))
     }
+}
+
+fn state_response(
+    state: Result<RaftStoreState, StoreError>,
+) -> Result<Response<StoreState>, Status> {
+    let state = state.map_err(|error| {
+        eprintln!("stratad: read local store state: {error}");
+        Status::internal("local store state read failed")
+    })?;
+    Ok(Response::new(StoreState {
+        commit_index: state.commit_index,
+        nephos_applied_index: state.nephos_applied_index,
+        strata_applied_index: state.strata_applied_index,
+        nephos_snapshot_index: state.nephos_snapshot_index,
+        strata_snapshot_index: state.strata_snapshot_index,
+        purged_index: state.purged_index,
+        term: state.term,
+    }))
 }
 
 #[tonic::async_trait]
@@ -123,7 +144,7 @@ impl StoreService for LocalStoreService {
     }
 
     async fn get_state(&self, _: Request<GetStateRequest>) -> Result<Response<StoreState>, Status> {
-        self.read_state().await.map(Response::new)
+        state_response(self.state_reader()?.read().await)
     }
 
     async fn wait_applied(
@@ -131,27 +152,22 @@ impl StoreService for LocalStoreService {
         request: Request<WaitAppliedRequest>,
     ) -> Result<Response<StoreState>, Status> {
         let request = request.into_inner();
+        let reader = self.state_reader()?;
         let timed_out = || Status::deadline_exceeded("Nephos applied index did not catch up");
-        let wait = async {
-            loop {
-                let state = self.read_state().await?;
-                if state.nephos_applied_index >= request.min_index {
-                    return Ok(Response::new(state));
-                }
-                // A zero budget allows one state check without waiting for progress.
-                if request.timeout_ms == 0 {
-                    return Err(timed_out());
-                }
-                // Replay and snapshot publication may use separate connections.
-                sleep(APPLIED_POLL_INTERVAL).await;
-            }
-        };
+        // A zero budget allows one state check without waiting for progress.
         if request.timeout_ms == 0 {
-            return wait.await;
+            let response = state_response(reader.read().await)?;
+            return (response.get_ref().nephos_applied_index >= request.min_index)
+                .then_some(response)
+                .ok_or_else(timed_out);
         }
-        timeout(Duration::from_millis(u64::from(request.timeout_ms)), wait)
-            .await
-            .map_err(|_| timed_out())?
+        let state = timeout(
+            Duration::from_millis(u64::from(request.timeout_ms)),
+            reader.wait_applied(request.min_index),
+        )
+        .await
+        .map_err(|_| timed_out())?;
+        state_response(state)
     }
 }
 

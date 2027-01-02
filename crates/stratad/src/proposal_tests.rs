@@ -5,7 +5,6 @@ use hyper_util::rt::TokioIo;
 use std::{
     io,
     path::PathBuf,
-    sync::Arc,
     time::{Duration, SystemTime},
 };
 use strata_store::{
@@ -16,7 +15,7 @@ use stratad::{
     FakeClock,
     wire::{GetStateRequest, ProposeRequest, ProposeResponse, StoreState, WaitAppliedRequest},
 };
-use tokio::{io::duplex, sync::Notify, task::JoinHandle, time::timeout};
+use tokio::{io::duplex, task::JoinHandle, time::timeout};
 use tokio_stream::StreamExt;
 use tonic::{
     Code,
@@ -142,7 +141,7 @@ async fn served_proposal_commits_and_rejects_stale_base_without_writes()
 }
 
 #[tokio::test]
-async fn served_store_state_and_wait_follow_committed_replay()
+async fn daemon_store_state_and_wait_follow_committed_replay()
 -> Result<(), Box<dyn std::error::Error>> {
     let dir = tempfile::tempdir()?;
     let changeset = create_nephos_fixture(dir.path()).await?;
@@ -159,23 +158,15 @@ async fn served_store_state_and_wait_follow_committed_replay()
     assert!(raft.append_entries(0, 0, &[entry], entry.index).await?);
     raft.close().await?;
 
-    let service = LocalStoreService::for_control_node(
-        dir.path(),
-        TestRuntime {
-            raft_path: raft_path.clone(),
-        },
-        FakeClock::new(SystemTime::UNIX_EPOCH),
+    let config_path = dir.path().join("strata.toml");
+    std::fs::write(&config_path, format!("state_dir = {:?}\n", dir.path()))?;
+    let (_, node, service) = prepare_local_services(
+        &config_path,
+        &FileConfigSource,
+        LocalStoreService::for_local_node,
     )
     .await?;
-    let node = strata_store::NodeStore::open(&dir.path().join("node.db")).await?;
-    let wait_started = Arc::new(Notify::new());
-    let wait_received = Arc::clone(&wait_started);
-    let routes = local_status::routes(node, service, move |request: tonic::Request<()>| {
-        if request.metadata().contains_key("test-wait-for-replay") {
-            wait_received.notify_one();
-        }
-        Ok(request)
-    });
+    let routes = local_status::routes(node, service, Ok);
     let (channel, server) = store_channel(routes).await?;
 
     timeout(Duration::from_secs(5), async {
@@ -212,33 +203,23 @@ async fn served_store_state_and_wait_follow_committed_replay()
             );
         }
 
-        let mut request = tonic::Request::new(WaitAppliedRequest {
-            min_index: 1,
-            timeout_ms: 2000,
-        });
-        request
-            .metadata_mut()
-            .insert("test-wait-for-replay", "1".parse().unwrap());
-        let (state, replay) = tokio::join!(wait_applied(channel.clone(), request), async {
-            wait_started.notified().await;
-            RaftStore::open(&raft_path)
-                .await?
-                .recover_committed_nephos(&nephos_path, async |transaction, changeset| {
-                    transaction.apply_changeset(changeset).await
-                })
-                .await
-        });
-        replay?;
+        RaftStore::open(&raft_path)
+            .await?
+            .recover_committed_nephos(&nephos_path, async |transaction, changeset| {
+                transaction.apply_changeset(changeset).await
+            })
+            .await?;
         let after = StoreState {
             nephos_applied_index: 1,
             ..before
         };
-        assert_eq!(state?, after);
-        let request = tonic::Request::new(WaitAppliedRequest {
-            min_index: 1,
-            timeout_ms: 0,
-        });
-        assert_eq!(wait_applied(channel, request).await?, after);
+        for timeout_ms in [0, 2000] {
+            let request = tonic::Request::new(WaitAppliedRequest {
+                min_index: 1,
+                timeout_ms,
+            });
+            assert_eq!(wait_applied(channel.clone(), request).await?, after);
+        }
         Ok::<_, Box<dyn std::error::Error>>(())
     })
     .await??;

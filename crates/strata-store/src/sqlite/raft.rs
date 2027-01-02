@@ -1,11 +1,18 @@
 //! Persist Raft votes and log entries and read local replication progress.
-use super::nephos::read_nephos_applied_index;
+use super::nephos::{nephos_apply_notifier, read_nephos_applied_index};
 use crate::StoreError;
 use sqlx::{
     ConnectOptions, Connection, Row, SqliteConnection,
     sqlite::{SqliteConnectOptions, SqliteSynchronous},
 };
-use std::path::{Path, PathBuf};
+use std::{
+    io,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+const STATE_READ_ATTEMPTS: usize = 4;
+const APPLIED_POLL_INTERVAL: Duration = Duration::from_millis(20);
 
 pub struct RaftStore(pub(super) SqliteConnection, PathBuf);
 
@@ -26,10 +33,24 @@ pub struct RaftStoreState {
 }
 
 impl RaftStateReader {
+    /// Read an existing pair of databases without opening a writer.
+    pub fn new(raft_path: &Path, nephos_path: &Path) -> Self {
+        Self {
+            raft_path: raft_path.to_owned(),
+            nephos_path: nephos_path.to_owned(),
+        }
+    }
+
     /// Read the durable local positions. This does not establish leadership.
     pub async fn read(&self) -> Result<RaftStoreState, StoreError> {
-        // Read Nephos first: apply can only advance after the Raft commit is durable.
-        let nephos_applied_index = read_nephos_applied_index(&self.nephos_path).await?;
+        self.read_consistent(async || Ok(())).await
+    }
+
+    pub(super) async fn read_consistent(
+        &self,
+        mut before_raft_read: impl AsyncFnMut() -> Result<(), StoreError>,
+    ) -> Result<RaftStoreState, StoreError> {
+        let mut applied = read_nephos_applied_index(&self.nephos_path).await?;
         let mut raft = SqliteConnectOptions::new()
             .filename(&self.raft_path)
             .read_only(true)
@@ -40,9 +61,11 @@ impl RaftStateReader {
                 path: self.raft_path.clone(),
                 source: Box::new(source),
             })?;
-        // Use one SQLite read snapshot for the Raft metadata, even during compaction.
-        let row = sqlx::query(
-            "SELECT vote.commit_index, vote.term, applied.last_index AS strata_applied_index,
+        for _ in 0..STATE_READ_ATTEMPTS {
+            before_raft_read().await?;
+            // Read all Raft metadata from one SQLite snapshot, even during compaction.
+            let row = sqlx::query(
+                "SELECT vote.commit_index, vote.term, applied.last_index AS strata_applied_index,
                     purged.last_index AS purged_index,
                     coalesce(nephos.last_index, 0) AS nephos_snapshot_index,
                     coalesce(strata.last_index, 0) AS strata_snapshot_index
@@ -52,19 +75,59 @@ impl RaftStateReader {
              LEFT JOIN raft_snapshot AS nephos ON nephos.owner = 'nephos'
              LEFT JOIN raft_snapshot AS strata ON strata.owner = 'strata'
              WHERE vote.id = 1 AND applied.id = 1 AND purged.id = 1",
-        )
-        .fetch_one(&mut raft)
-        .await?;
-        Ok(RaftStoreState {
-            commit_index: row.try_get("commit_index")?,
-            nephos_applied_index: u64::try_from(nephos_applied_index)
-                .map_err(sqlx::Error::decode)?,
-            strata_applied_index: row.try_get("strata_applied_index")?,
-            nephos_snapshot_index: row.try_get("nephos_snapshot_index")?,
-            strata_snapshot_index: row.try_get("strata_snapshot_index")?,
-            purged_index: row.try_get("purged_index")?,
-            term: row.try_get("term")?,
+            )
+            .fetch_one(&mut raft)
+            .await?;
+            // The applied index only advances. Equal reads bracket the Raft snapshot.
+            let current = read_nephos_applied_index(&self.nephos_path).await?;
+            if applied == current {
+                return Ok(RaftStoreState {
+                    commit_index: row.try_get("commit_index")?,
+                    nephos_applied_index: u64::try_from(applied).map_err(sqlx::Error::decode)?,
+                    strata_applied_index: row.try_get("strata_applied_index")?,
+                    nephos_snapshot_index: row.try_get("nephos_snapshot_index")?,
+                    strata_snapshot_index: row.try_get("strata_snapshot_index")?,
+                    purged_index: row.try_get("purged_index")?,
+                    term: row.try_get("term")?,
+                });
+            }
+            applied = current;
+        }
+        Err(StoreError::Database(Box::new(io::Error::other(
+            "Nephos applied index kept changing while reading Raft state",
+        ))))
+    }
+
+    /// Wait for a durable Nephos position. The caller supplies the deadline.
+    pub async fn wait_applied(&self, min_index: u64) -> Result<RaftStoreState, StoreError> {
+        self.wait_for_apply(min_index, async || {
+            tokio::time::sleep(APPLIED_POLL_INTERVAL).await;
         })
+        .await
+    }
+
+    pub(super) async fn wait_for_apply(
+        &self,
+        min_index: u64,
+        mut poll: impl AsyncFnMut(),
+    ) -> Result<RaftStoreState, StoreError> {
+        let path = tokio::fs::canonicalize(&self.nephos_path)
+            .await
+            .unwrap_or_else(|_| self.nephos_path.clone());
+        let applied = nephos_apply_notifier(path);
+        loop {
+            // Register before reading so a commit racing the read cannot be missed.
+            let advanced = applied.notified();
+            let state = self.read().await?;
+            if state.nephos_applied_index >= min_index {
+                return Ok(state);
+            }
+            // Poll as a fallback for changes published outside this process.
+            tokio::select! {
+                _ = advanced => {},
+                _ = poll() => {},
+            }
+        }
     }
 }
 
@@ -124,10 +187,7 @@ impl RaftStore {
 
     /// Read state independently of the connection used to append and apply proposals.
     pub fn state_reader(&self, nephos_path: &Path) -> RaftStateReader {
-        RaftStateReader {
-            raft_path: self.1.clone(),
-            nephos_path: nephos_path.to_owned(),
-        }
+        RaftStateReader::new(&self.1, nephos_path)
     }
 
     /// Persist a batch in log index order. Matching terms retain the existing

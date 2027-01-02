@@ -44,11 +44,11 @@ enum StartupError {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
     let args = Args::parse();
-    // Control-node startup can attach a proposal service when the Raft
-    // coordinator is available. The local daemon currently starts standalone.
-    match run(&args.config, &FileConfigSource, async |_| {
-        Ok(LocalStoreService::default())
-    })
+    match run(
+        &args.config,
+        &FileConfigSource,
+        LocalStoreService::for_local_node,
+    )
     .await
     {
         Ok(()) => ExitCode::SUCCESS,

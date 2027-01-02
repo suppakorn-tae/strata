@@ -3,7 +3,13 @@ use super::raft::{RaftEntryOwner, RaftLogEntry, RaftStore, sqlite_log_index};
 use crate::StoreError;
 use rusqlite::{Connection, OpenFlags};
 use sqlx::{ConnectOptions, sqlite::SqliteConnectOptions};
-use std::{io, path::Path};
+use std::{
+    collections::BTreeMap,
+    io,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, PoisonError, Weak},
+};
+use tokio::sync::Notify;
 
 mod changeset;
 #[cfg(any(test, feature = "test-fixtures"))]
@@ -97,7 +103,7 @@ impl RaftStore {
             .into());
         };
 
-        apply_nephos_entry(transaction, index, term, entry.payload, apply).await?;
+        apply_nephos_entry(nephos_path, transaction, index, term, entry.payload, apply).await?;
         Ok(position)
     }
 
@@ -127,7 +133,7 @@ impl RaftStore {
             else {
                 return Ok(());
             };
-            apply_nephos_entry(transaction, index, term, &payload, &mut apply).await?;
+            apply_nephos_entry(nephos_path, transaction, index, term, &payload, &mut apply).await?;
         }
     }
 
@@ -185,6 +191,7 @@ pub(super) async fn read_nephos_applied_index(path: &Path) -> Result<i64, StoreE
 }
 
 async fn apply_nephos_entry(
+    nephos_path: &Path,
     mut transaction: NephosApplyTransaction<'_>,
     index: i64,
     term: i64,
@@ -192,6 +199,7 @@ async fn apply_nephos_entry(
     apply: impl AsyncFnOnce(&mut NephosApplyTransaction<'_>, &[u8]) -> Result<(), StoreError>,
 ) -> Result<(), StoreError> {
     apply(&mut transaction, proposal::changeset(payload)?).await?;
+    let nephos_path = nephos_path.to_owned();
     transaction
         .run(move |connection| {
             let updated = connection.execute(
@@ -201,9 +209,27 @@ async fn apply_nephos_entry(
             if updated != 1 {
                 return Err(rusqlite::Error::QueryReturnedNoRows.into());
             }
-            Ok(connection.execute_batch("COMMIT")?)
+            let path = nephos_path.canonicalize().unwrap_or(nephos_path);
+            let applied = nephos_apply_notifier(path);
+            connection.execute_batch("COMMIT")?;
+            // Publish from the worker even if the caller dropped its apply future.
+            applied.notify_waiters();
+            Ok(())
         })
         .await
+}
+
+// Share notifications across independently opened handles to the same local copy.
+pub(super) fn nephos_apply_notifier(path: PathBuf) -> Arc<Notify> {
+    static NOTIFIERS: Mutex<BTreeMap<PathBuf, Weak<Notify>>> = Mutex::new(BTreeMap::new());
+    let mut notifiers = NOTIFIERS.lock().unwrap_or_else(PoisonError::into_inner);
+    notifiers.retain(|_, notifier| notifier.strong_count() > 0);
+    if let Some(notifier) = notifiers.get(&path).and_then(Weak::upgrade) {
+        return notifier;
+    }
+    let notifier = Arc::new(Notify::new());
+    notifiers.insert(path, Arc::downgrade(&notifier));
+    notifier
 }
 
 fn database_error(error: impl std::error::Error + Send + Sync + 'static) -> StoreError {

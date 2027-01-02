@@ -15,7 +15,7 @@ rusqlite = { version = "=0.43.0", default-features = false, features = ["session
 strata-contracts = { path = "../strata-contracts" }
 sqlx.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["fs"] }
+tokio = { workspace = true, features = ["fs", "sync", "time"] }
 
 [dev-dependencies]
 tempfile.workspace = true
