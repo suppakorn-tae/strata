@@ -9,7 +9,11 @@ use strata_store::{
     NephosProposal, NephosProposalError, NephosProposalRuntime, RaftStateReader, RaftStore,
     RaftStoreState, StoreError,
 };
-use tokio::{fs, sync::Mutex, time::timeout};
+use tokio::{
+    fs,
+    sync::Mutex,
+    time::{sleep, timeout},
+};
 use tonic::{Request, Response, Status};
 
 use crate::{
@@ -105,6 +109,32 @@ fn state_response(
     }))
 }
 
+fn wait_applied_response(
+    state: Result<RaftStoreState, StoreError>,
+    min_index: u64,
+) -> Result<Response<StoreState>, Status> {
+    let response = state_response(state)?;
+    (response.get_ref().nephos_applied_index >= min_index)
+        .then_some(response)
+        .ok_or_else(|| Status::deadline_exceeded("Nephos applied index did not catch up"))
+}
+
+async fn wait_for_applied_state(
+    reader: &RaftStateReader,
+    min_index: u64,
+    wait: impl Future<Output = Result<RaftStoreState, StoreError>>,
+    deadline: impl Future<Output = ()>,
+) -> Result<Response<StoreState>, Status> {
+    let state = tokio::select! {
+        biased;
+        state = wait => state,
+        // Progress can become durable between polls or during a cancelled read.
+        // Check it once outside the expired timer before reporting a deadline.
+        () = deadline => reader.read().await,
+    };
+    wait_applied_response(state, min_index)
+}
+
 #[tonic::async_trait]
 impl StoreService for LocalStoreService {
     async fn propose(
@@ -153,21 +183,17 @@ impl StoreService for LocalStoreService {
     ) -> Result<Response<StoreState>, Status> {
         let request = request.into_inner();
         let reader = self.state_reader()?;
-        let timed_out = || Status::deadline_exceeded("Nephos applied index did not catch up");
         // A zero budget allows one state check without waiting for progress.
         if request.timeout_ms == 0 {
-            let response = state_response(reader.read().await)?;
-            return (response.get_ref().nephos_applied_index >= request.min_index)
-                .then_some(response)
-                .ok_or_else(timed_out);
+            return wait_applied_response(reader.read().await, request.min_index);
         }
-        let state = timeout(
-            Duration::from_millis(u64::from(request.timeout_ms)),
+        wait_for_applied_state(
+            reader,
+            request.min_index,
             reader.wait_applied(request.min_index),
+            sleep(Duration::from_millis(u64::from(request.timeout_ms))),
         )
         .await
-        .map_err(|_| timed_out())?;
-        state_response(state)
     }
 }
 
@@ -219,6 +245,9 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::future::pending;
+    use strata_store::{RaftEntryOwner, RaftLogEntry, create_nephos_fixture};
+    use tokio::{process::Command, sync::Notify};
     use tonic::Code;
 
     #[tokio::test]
@@ -238,5 +267,71 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(explicit_zero.code(), Code::Unavailable);
+    }
+
+    #[tokio::test]
+    async fn wait_applied_checks_durable_progress_at_deadline()
+    -> Result<(), Box<dyn std::error::Error>> {
+        const REPLAY_DIR: &str = "STRATA_TEST_WAIT_APPLIED_REPLAY_DIR";
+        if let Some(path) = std::env::var_os(REPLAY_DIR) {
+            let path = PathBuf::from(path);
+            RaftStore::open(&path.join("raft.db"))
+                .await?
+                .recover_committed_nephos(
+                    &path.join("nephos.db"),
+                    async |transaction, changeset| transaction.apply_changeset(changeset).await,
+                )
+                .await?;
+            return Ok(());
+        }
+
+        let dir = tempfile::tempdir()?;
+        let changeset = create_nephos_fixture(dir.path()).await?;
+        let mut raft = RaftStore::open(&dir.path().join("raft.db")).await?;
+        let entry = RaftLogEntry {
+            term: 1,
+            index: 1,
+            owner: RaftEntryOwner::Nephos,
+            payload: &changeset,
+        };
+        assert!(raft.append_entries(0, 0, &[entry], entry.index).await?);
+        raft.close().await?;
+
+        let service = LocalStoreService::for_local_node(dir.path()).await?;
+        let reader = service.state_reader()?;
+        let missed = Notify::new();
+        let wait = reader.wait_applied_with_poll(entry.index, async || {
+            // Mark the first miss and keep the next periodic poll beyond the deadline.
+            missed.notify_one();
+            pending().await
+        });
+        let test_binary = std::env::current_exe()?;
+        let deadline = async {
+            missed.notified().await;
+            // Expire the budget after replay has committed without notifying this process.
+            let replay = Command::new(test_binary)
+                .args([
+                    "--exact",
+                    "store_service::tests::wait_applied_checks_durable_progress_at_deadline",
+                ])
+                .env(REPLAY_DIR, dir.path())
+                .kill_on_drop(true)
+                .output()
+                .await
+                .expect("run the replay test process");
+            assert!(
+                replay.status.success(),
+                "{}",
+                String::from_utf8_lossy(&replay.stdout)
+            );
+        };
+        let state = timeout(
+            Duration::from_secs(5),
+            wait_for_applied_state(reader, entry.index, wait, deadline),
+        )
+        .await??
+        .into_inner();
+        assert_eq!((state.commit_index, state.nephos_applied_index), (1, 1));
+        Ok(())
     }
 }

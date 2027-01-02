@@ -106,6 +106,17 @@ impl RaftStateReader {
         .await
     }
 
+    /// Let service tests synchronize with the fallback poll after a missed read.
+    #[cfg(feature = "test-fixtures")]
+    #[doc(hidden)]
+    pub async fn wait_applied_with_poll(
+        &self,
+        min_index: u64,
+        poll: impl AsyncFnMut(),
+    ) -> Result<RaftStoreState, StoreError> {
+        self.wait_for_apply(min_index, poll).await
+    }
+
     pub(super) async fn wait_for_apply(
         &self,
         min_index: u64,
