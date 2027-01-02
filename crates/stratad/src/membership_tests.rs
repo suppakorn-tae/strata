@@ -22,6 +22,7 @@ use stratad::{
         bootstrap_service_server::BootstrapService, cluster_service_server::ClusterService,
     },
 };
+use time::macros::datetime;
 use tokio::io::{AsyncRead, AsyncWrite, DuplexStream, ReadBuf};
 use tokio_stream::StreamExt;
 use tonic::{
@@ -101,10 +102,12 @@ async fn routed_token_rpc_pins_initialized_cluster_ca() {
     let dir = tempfile::tempdir().unwrap();
     let state_dir = dir.path();
     let pki_dir = state_dir.join("pki");
-    let pki = ClusterPki::for_local_node(&pki_dir);
-    // TLS validates certificate dates against the host clock. Anchor the fixture
-    // there once, then hold application time fixed for token and peer checks.
-    let now = SystemTime::now() - Duration::from_hours(24);
+    let mut pki = ClusterPki::for_local_node(&pki_dir);
+    pki.use_ca_expiry_for_leaves = true;
+    // The CA and both leaves are valid from 2022 to 2032 so rustls can check
+    // the host clock while the application clock stays fixed for redemption.
+    let now = SystemTime::UNIX_EPOCH
+        + Duration::from_secs(datetime!(2022-01-01 0:00 UTC).unix_timestamp() as u64);
     let clock = || FakeClock::new(now);
     // Exercise the local RPC routes in memory with a stub root credential check.
     let local = membership_routes(
@@ -271,7 +274,26 @@ async fn routed_token_rpc_pins_initialized_cluster_ca() {
         .code(),
         Code::Unauthenticated
     );
-    let joined: JoinResponse = rpc(bootstrap, JOIN_RPC, join).await.unwrap();
+    let bad_csr = JoinRequest {
+        csr_der: vec![0],
+        ..join.clone()
+    };
+    let error = rpc::<_, JoinResponse>(bootstrap.clone(), JOIN_RPC, bad_csr)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), Code::InvalidArgument);
+    assert_eq!(error.message(), "CSR is invalid or has no valid signature");
+    // A signing failure must roll back both the membership and token writes.
+    let joined: JoinResponse = rpc(bootstrap.clone(), JOIN_RPC, join.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        rpc::<_, JoinResponse>(bootstrap, JOIN_RPC, join)
+            .await
+            .unwrap_err()
+            .code(),
+        Code::Unauthenticated
+    );
     assert_eq!(joined.members.len(), 2);
     assert_eq!(joined.ca_cert_der, der.as_ref());
 

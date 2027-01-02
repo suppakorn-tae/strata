@@ -48,6 +48,8 @@ pub(crate) struct ClusterPki {
     sealer: Arc<dyn KeySealer>,
     ca_key: fn() -> Result<KeyPair, rcgen::Error>,
     voter_key: fn() -> Result<KeyPair, rcgen::Error>,
+    #[cfg(test)]
+    pub(crate) use_ca_expiry_for_leaves: bool,
 }
 
 impl ClusterPki {
@@ -57,6 +59,8 @@ impl ClusterPki {
             sealer: Arc::new(LocalSealer::new(key_dir)),
             ca_key: new_key,
             voter_key: new_key,
+            #[cfg(test)]
+            use_ca_expiry_for_leaves: false,
         }
     }
 
@@ -117,7 +121,13 @@ impl ClusterPki {
             not_before_ms: milliseconds(not_before),
             not_after_ms: milliseconds(not_after),
         };
-        let signer = SigningCa::new(&ca, cert.der().clone(), Issuer::new(params, key));
+        let signer = SigningCa::new(
+            &ca,
+            cert.der().clone(),
+            Issuer::new(params, key),
+            #[cfg(test)]
+            self.use_ca_expiry_for_leaves,
+        );
         Ok((ca, signer))
     }
 
@@ -153,7 +163,13 @@ impl ClusterPki {
             .open(ca.cert_pem.as_bytes(), &ca.sealed_key, ca.nonce)?;
         let key = decode_key(&plaintext)?;
         let issuer = Issuer::from_ca_cert_der(&der, key)?;
-        Ok(SigningCa::new(ca, der, issuer))
+        Ok(SigningCa::new(
+            ca,
+            der,
+            issuer,
+            #[cfg(test)]
+            self.use_ca_expiry_for_leaves,
+        ))
     }
 
     fn load_voter_key(&self, create: bool) -> Result<KeyPair, PkiError> {
@@ -177,6 +193,8 @@ pub(crate) struct SigningCa {
     not_before_ms: i64,
     not_after_ms: i64,
     issuer: Issuer<'static, KeyPair>,
+    #[cfg(test)]
+    use_ca_expiry_for_leaves: bool,
 }
 
 impl SigningCa {
@@ -184,6 +202,7 @@ impl SigningCa {
         ca: &CaCertificate,
         der: CertificateDer<'static>,
         issuer: Issuer<'static, KeyPair>,
+        #[cfg(test)] use_ca_expiry_for_leaves: bool,
     ) -> Self {
         Self {
             id: ca.id.clone(),
@@ -191,6 +210,8 @@ impl SigningCa {
             not_before_ms: ca.not_before_ms,
             not_after_ms: ca.not_after_ms,
             issuer,
+            #[cfg(test)]
+            use_ca_expiry_for_leaves,
         }
     }
 
@@ -219,6 +240,12 @@ impl SigningCa {
     fn node_record(&self, node_id: &str, now_ms: i64) -> Result<NodeCertificate, PkiError> {
         let not_before = datetime(now_ms)?;
         let not_after_ms = milliseconds(add_months(not_before, 2)?);
+        #[cfg(test)]
+        let not_after_ms = if self.use_ca_expiry_for_leaves {
+            self.not_after_ms
+        } else {
+            not_after_ms
+        };
         if now_ms < self.not_before_ms || not_after_ms > self.not_after_ms {
             return Err(PkiError::Validity);
         }
@@ -358,6 +385,7 @@ pub(crate) mod fixtures {
             sealer: Arc::new(FixedSealer),
             ca_key: || fixed_key(7),
             voter_key: || fixed_key(8),
+            use_ca_expiry_for_leaves: false,
         }
     }
 
