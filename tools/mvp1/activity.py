@@ -74,19 +74,22 @@ def activity(issues):
 
 
 def states(issues):
+    entries = picker.catalog(issues)
     busy = defaultdict(set)
     result = {}
     for key, row in issues.items():
         if row['state'] == 'open' and (row['assignees'] or row.get('review')):
-            for lock in picker.tasks[key]['locks']:
+            for lock in entries[key]['locks']:
                 busy[lock].add(key)
-    for key, task in picker.tasks.items():
+    for key, task in entries.items():
         if key not in issues:
             continue
         row = issues[key]
         closed = row['state'] == 'closed'
-        held = row.get('state_reason') == 'not_planned' or any(
-            label['name'].lower() == 'blocked' for label in row['labels'])
+        if task.get('gate'):
+            result[key] = ('Automated', 'Done' if closed else 'Todo')
+            continue
+        held = picker.held(row)
         blocked = held or any(result.get(dep, (None,))[0] != 'Done' for dep in task['deps'])
         conflict = any(busy[lock] - {key} for lock in task['locks'])
         active = bool(row['assignees'] or row.get('review'))
@@ -252,7 +255,7 @@ def update_cards(project, fields, values, cards, focus):
 
 
 def load():
-    issues = picker.github()
+    issues = picker.github(project=True)
     if issues.keys() != picker.tasks.keys():
         raise SystemExit('Incomplete issue list. Verify access to both repositories.')
     activity(issues)
@@ -381,7 +384,7 @@ def change(args, issues):
     if row['state'] != 'open' or row.get('review'):
         raise SystemExit('Task is closed or has a linked PR.')
     login = gh('api', 'user')['login']
-    path = f"repos/{OWNER}/{picker.tasks[key]['repo']}/issues/{row['number']}"
+    path = f"repos/{OWNER}/{picker.catalog(issues)[key]['repo']}/issues/{row['number']}"
     names = [a['login'] for a in row['assignees']]
     previous = [a['login'] for a in row.get('previous_assignees', [])]
     claim = args.command == 'claim'
@@ -440,13 +443,23 @@ def main():
             sub.add_argument('--effort', required=True)
     args = parser.parse_args()
     task = getattr(args, 'task', None)
+    extra = task and task.startswith('GH-')
     if task:
-        if task not in picker.tasks or not args.branch.startswith('mvp1/'+task+'-'):
+        if (not extra and task not in picker.tasks) or not args.branch.startswith('mvp1/'+task+'-'):
             parser.error('Use a known task ID and mvp1/ID-topic branch.')
         for value in vars(args).values():
             if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_./ +()-]{0,119}', value) or '-->' in value:
                 parser.error('Use a short plain-text name, model, effort and branch.')
         subprocess.run(['git', 'check-ref-format', '--branch', args.branch], check=True, stdout=subprocess.DEVNULL)
+    if extra:
+        # An unplanned issue has no Project card. Use the normal assignment and
+        # handoff checks without attaching arbitrary issue bodies to the board.
+        issues = picker.github()
+        if task not in issues or not issues[task].get('extra') or issues[task]['extra']['gate']:
+            parser.error('Expected a live non-automated GitHub issue ID.')
+        activity(issues)
+        change(args, issues)
+        return
     project, fields = board(args.command == 'setup')
     if args.command == 'claim':
         return claim(args, project, fields)
