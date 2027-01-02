@@ -128,6 +128,10 @@ impl Config {
         &self.state_dir
     }
 
+    pub(crate) fn pki_dir(&self) -> &Path {
+        &self.pki_dir
+    }
+
     pub(crate) fn socket_path(&self) -> &Path {
         &self.socket_path
     }

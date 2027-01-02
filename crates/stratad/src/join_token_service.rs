@@ -2,9 +2,7 @@
 
 use std::{
     collections::HashSet,
-    net::Ipv4Addr,
     path::{Path, PathBuf},
-    time::SystemTime,
 };
 
 use prost_types::Timestamp;
@@ -12,6 +10,7 @@ use sha2::{Digest, Sha256};
 use strata_store::{BootstrapJoinToken, JoinTokenBinding, JoinTokenIssue, RaftStore};
 use stratad::{
     Clock, SystemClock,
+    join_transport::encode_token,
     wire::{
         CreateJoinTokenRequest, CreateJoinTokenResponse, cluster_service_server::ClusterService,
     },
@@ -19,10 +18,11 @@ use stratad::{
 use tonic::{Request, Response, Status};
 use uuid::Uuid;
 
-const CA_PREFIX_BYTES: usize = 16;
-#[cfg(test)]
-const TOKEN_PAYLOAD_BYTES: usize = 4 + CA_PREFIX_BYTES + 16 + 32;
-const BASE62: &[u8; 62] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+use crate::{
+    cluster_pki::{ClusterPki, ca_der},
+    join_service::clock_ms,
+};
+
 const MAX_TIMESTAMP_SECONDS: i64 = 253_402_300_799;
 
 type TokenEntropy = (Uuid, [u8; 32]);
@@ -31,11 +31,11 @@ pub(crate) struct LocalJoinTokenService<C> {
     raft_path: PathBuf,
     clock: C,
     new_entropy: fn() -> Result<TokenEntropy, getrandom::Error>,
-    ca_sha256: fn() -> Option<[u8; 32]>,
+    pki: ClusterPki,
 }
 
 impl LocalJoinTokenService<SystemClock> {
-    pub(crate) fn for_local_node(state_dir: &Path) -> Self {
+    pub(crate) fn for_local_node(state_dir: &Path, pki: ClusterPki) -> Self {
         Self {
             raft_path: state_dir.join("raft.db"),
             clock: SystemClock,
@@ -44,8 +44,7 @@ impl LocalJoinTokenService<SystemClock> {
                 getrandom::fill(&mut secret)?;
                 Ok((Uuid::now_v7(), secret))
             },
-            // S03-04 supplies the actual fingerprint after the cluster CA exists.
-            ca_sha256: || None,
+            pki,
         }
     }
 }
@@ -57,17 +56,9 @@ impl<C: Clock + Send + Sync + 'static> ClusterService for LocalJoinTokenService<
         request: Request<CreateJoinTokenRequest>,
     ) -> Result<Response<CreateJoinTokenResponse>, Status> {
         let request = request.into_inner();
-        let created_at_ms = self
-            .clock
-            .now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .ok()
-            .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
-            .ok_or_else(|| Status::internal("local clock is out of range"))?;
+        let created_at_ms = clock_ms(&self.clock)?;
         let expires_at_ms = validate(&request, created_at_ms)?;
 
-        let ca_sha256 =
-            (self.ca_sha256)().ok_or_else(|| Status::unavailable("cluster CA is unavailable"))?;
         let (uuid, secret) = (self.new_entropy)()
             .map_err(|_| Status::internal("could not generate join token entropy"))?;
         let id = uuid.to_string();
@@ -75,6 +66,25 @@ impl<C: Clock + Send + Sync + 'static> ClusterService for LocalJoinTokenService<
             eprintln!("stratad: open join token store: {error}");
             Status::unavailable("local cluster store is unavailable")
         })?;
+        let ca = self
+            .pki
+            .ensure_ca(&mut store, created_at_ms)
+            .await
+            .map_err(|error| {
+                eprintln!("stratad: initialize bootstrap CA: {error}");
+                Status::unavailable("cluster CA is unavailable")
+            })?
+            .ok_or_else(|| Status::unavailable("cluster CA is unavailable"))?;
+        if created_at_ms < ca.not_before_ms || created_at_ms >= ca.not_after_ms {
+            return Err(Status::unavailable(
+                "cluster CA is outside its validity period",
+            ));
+        }
+        let ca_sha256 = Sha256::digest(ca_der(&ca).map_err(|error| {
+            eprintln!("stratad: parse bootstrap CA: {error}");
+            Status::unavailable("cluster CA is unavailable")
+        })?)
+        .into();
         let outcome = store
             .issue_bootstrap_join_token(
                 BootstrapJoinToken {
@@ -160,7 +170,7 @@ pub(crate) fn token_hash(token: &str) -> String {
     lower_hex(&Sha256::digest(token.as_bytes()))
 }
 
-fn lower_hex(bytes: &[u8]) -> String {
+pub(crate) fn lower_hex(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut hex = String::with_capacity(2 * bytes.len());
     for &byte in bytes {
@@ -170,99 +180,41 @@ fn lower_hex(bytes: &[u8]) -> String {
     hex
 }
 
-fn encode_token(vip: Ipv4Addr, ca_sha256: &[u8; 32], id: Uuid, secret: &[u8; 32]) -> String {
-    // Binary payload in wire order: IPv4 (4), CA hash prefix (16), UUID (16), secret (32).
-    let payload = vip
-        .octets()
-        .into_iter()
-        .chain(ca_sha256[..CA_PREFIX_BYTES].iter().copied())
-        .chain(id.into_bytes())
-        .chain(secret.iter().copied());
-    let mut digits = Vec::<u16>::new();
-    let mut token = String::from("njt_");
-    for byte in payload {
-        if digits.is_empty() && byte == 0 {
-            // Preserve a leading zero byte so the payload round trips.
-            token.push('0');
-            continue;
-        }
-        let mut carry = u16::from(byte);
-        for digit in &mut digits {
-            carry += *digit * 256;
-            *digit = carry % 62;
-            carry /= 62;
-        }
-        while carry > 0 {
-            digits.push(carry % 62);
-            carry /= 62;
-        }
-    }
-    token.extend(
-        digits
-            .into_iter()
-            .rev()
-            .map(|digit| char::from(BASE62[usize::from(digit)])),
-    );
-    token
-}
-
-#[cfg(test)]
-pub(crate) fn decode_token_binding(token: &str) -> Option<(Ipv4Addr, [u8; CA_PREFIX_BYTES])> {
-    let digits = token.strip_prefix("njt_")?;
-    if digits.len() > 92 {
-        return None;
-    }
-    let mut payload = [0u8; TOKEN_PAYLOAD_BYTES];
-    for digit in digits.bytes() {
-        let mut carry = BASE62.iter().position(|&byte| byte == digit)? as u16;
-        for byte in payload.iter_mut().rev() {
-            carry += u16::from(*byte) * 62;
-            *byte = carry as u8;
-            carry >>= 8;
-        }
-        if carry != 0 {
-            return None;
-        }
-    }
-    // The issuer encodes each leading zero byte as one zero digit.
-    if digits.bytes().take_while(|&byte| byte == b'0').count()
-        != payload.iter().take_while(|&&byte| byte == 0).count()
-    {
-        return None;
-    }
-    let vip = Ipv4Addr::from(<[u8; 4]>::try_from(&payload[..4]).ok()?);
-    let ca_prefix = payload[4..4 + CA_PREFIX_BYTES].try_into().ok()?;
-    Some((vip, ca_prefix))
-}
-
 #[cfg(test)]
 mod test_certificates;
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        test_certificates::{CA, CERT},
-        *,
+    use super::*;
+    use crate::{
+        bootstrap_service::LocalBootstrapService,
+        cluster_pki::fixtures::{csr, fixed_key, fixed_pki},
+        join_service::LocalJoinService,
+        peer_tls::{PeerAuthenticator, PeerCertificate},
     };
-    use crate::bootstrap_service::LocalBootstrapService;
-    use std::time::Duration;
+    use std::{
+        sync::Arc,
+        time::{Duration, SystemTime},
+    };
     use strata_store::{ClusterStore, JoinTokenValidation};
     use stratad::{
         FakeClock,
-        wire::{InitRequest, NodeFacts, bootstrap_service_server::BootstrapService},
+        join_transport::decode_token_binding,
+        wire::{
+            InitRequest, JoinRequest, NodeFacts, bootstrap_service_server::BootstrapService,
+            join_service_server::JoinService,
+        },
     };
     use tonic::Code;
 
     const NOW: u64 = 1_800_000_000;
 
-    #[tokio::test]
-    async fn concurrent_redemptions_grant_one_membership() {
-        use crate::join_service::{JoinCertificate, JoinCertificateProvider, LocalJoinService};
-        use stratad::wire::{JoinRequest, join_service_server::JoinService};
-        use tokio::sync::Barrier;
+    fn clock() -> FakeClock {
+        FakeClock::new(SystemTime::UNIX_EPOCH + Duration::from_secs(NOW))
+    }
 
-        let dir = tempfile::tempdir().unwrap();
-        LocalBootstrapService::for_local_node(dir.path())
+    async fn init(state_dir: &Path) {
+        LocalBootstrapService::for_test(state_dir, clock())
             .init(Request::new(InitRequest {
                 cluster_name: "first-cluster".into(),
                 vip_address: "192.0.2.20".into(),
@@ -277,11 +229,82 @@ mod tests {
             }))
             .await
             .unwrap();
-        let clock = || FakeClock::new(SystemTime::UNIX_EPOCH + Duration::from_secs(NOW));
+    }
+
+    async fn join_service(
+        issuer: &LocalJoinTokenService<FakeClock>,
+    ) -> LocalJoinService<FakeClock> {
+        let mut store = RaftStore::open(&issuer.raft_path).await.unwrap();
+        let ca = store.bootstrap_ca().await.unwrap().unwrap();
+        let signer = Arc::new(issuer.pki.load_signer(&ca).unwrap());
+        LocalJoinService {
+            raft_path: issuer.raft_path.clone(),
+            clock: clock(),
+            peers: Arc::new(PeerAuthenticator::new(&signer).unwrap()),
+            signer,
+            new_node_id: || Uuid::from_u128(102),
+        }
+    }
+
+    #[tokio::test]
+    async fn foreign_cluster_credentials_fail() {
+        let dir = tempfile::tempdir().unwrap();
+        init(dir.path()).await;
+        let issuer = LocalJoinTokenService {
+            raft_path: dir.path().join("raft.db"),
+            clock: clock(),
+            pki: fixed_pki(dir.path()),
+            new_entropy: || Ok((Uuid::from_u128(1), [1; 32])),
+        };
+        let token = issuer
+            .create_join_token(Request::new(CreateJoinTokenRequest {
+                node_name: "joining-node".into(),
+                ttl_s: 30,
+                ..Default::default()
+            }))
+            .await
+            .unwrap()
+            .into_inner();
+        let service = join_service(&issuer).await;
+        let join = JoinRequest {
+            token: token.token,
+            csr_der: csr(&fixed_key(9).unwrap()),
+            facts: Some(NodeFacts {
+                name: "joining-node".into(),
+                address: "192.0.2.11".into(),
+                grpc_port: 7444,
+                disk_device: "/dev/sdb".into(),
+                disk_bytes: 4096,
+                mtu_probe_ok: true,
+                ..Default::default()
+            }),
+        };
+        let mut attempt = Request::new(join.clone());
+        attempt.extensions_mut().insert(PeerCertificate(
+            test_certificates::FOREIGN_CERT.to_vec().into(),
+        ));
+        let code = service
+            .join(attempt)
+            .await
+            .map_or_else(|status| status.code(), |_| Code::Ok);
+        assert_eq!(code, Code::Unauthenticated);
+
+        // The same token, name and address must still work after refusal.
+        let accepted = service.join(Request::new(join)).await.unwrap().into_inner();
+        assert_eq!(accepted.members.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn concurrent_redemptions_grant_one_membership() {
+        use tokio::sync::Barrier;
+        use x509_parser::{extensions::GeneralName, parse_x509_certificate};
+
+        let dir = tempfile::tempdir().unwrap();
+        init(dir.path()).await;
         let mut issuer = LocalJoinTokenService {
             raft_path: dir.path().join("raft.db"),
             clock: clock(),
-            ca_sha256: || Some(Sha256::digest(CA).into()),
+            pki: fixed_pki(dir.path()),
             new_entropy: || Ok((Uuid::from_u128(1), [1; 32])),
         };
         let token = issuer
@@ -294,9 +317,10 @@ mod tests {
             .await
             .unwrap()
             .into_inner();
+        let key = fixed_key(9).unwrap();
         let request = JoinRequest {
             token: token.token,
-            csr_der: vec![1, 2, 3],
+            csr_der: csr(&key),
             facts: Some(NodeFacts {
                 name: "joining-node".into(),
                 address: "192.0.2.11".into(),
@@ -316,39 +340,23 @@ mod tests {
                 ..Default::default()
             }),
         };
-        let mut service = LocalJoinService {
-            raft_path: issuer.raft_path.clone(),
-            clock: clock(),
-            certificates: Some(JoinCertificateProvider {
-                ca_der: CA.to_vec(),
-                // Fail after staging both writes. The same token and name must remain usable.
-                issue: |_, _| None,
-            }),
-        };
+        let mut service = join_service(&issuer).await;
+        // Fail signing after staging both writes. The same token and name must remain usable.
+        let mut bad_csr = request.clone();
+        *bad_csr.csr_der.last_mut().unwrap() ^= 1;
         assert_eq!(
             service
-                .join(Request::new(request.clone()))
+                .join(Request::new(bad_csr))
                 .await
                 .unwrap_err()
                 .code(),
-            Code::Unavailable
+            Code::InvalidArgument
         );
-        service.certificates.as_mut().unwrap().issue = |_, csr| {
-            assert_eq!(csr, [1, 2, 3]);
-            Some(JoinCertificate {
-                der: CERT.to_vec(),
-                serial: "02".into(),
-            })
-        };
+        let fingerprint = Sha256::digest(&service.signer.der).into();
 
         let mut raft = RaftStore::open(&issuer.raft_path).await.unwrap();
         let id = Uuid::from_u128(2);
-        let foreign = encode_token(
-            "192.0.2.21".parse().unwrap(),
-            &Sha256::digest(CA).into(),
-            id,
-            &[2; 32],
-        );
+        let foreign = encode_token("192.0.2.21".parse().unwrap(), &fingerprint, id, &[2; 32]);
         let outcome = raft
             .issue_bootstrap_join_token(
                 BootstrapJoinToken {
@@ -368,12 +376,7 @@ mod tests {
         assert!(matches!(outcome, JoinTokenIssue::Issued { .. }));
         for token in [
             foreign,
-            encode_token(
-                "192.0.2.20".parse().unwrap(),
-                &Sha256::digest(CA).into(),
-                id,
-                &[3; 32],
-            ),
+            encode_token("192.0.2.20".parse().unwrap(), &fingerprint, id, &[3; 32]),
         ] {
             let mut invalid = request.clone();
             invalid.token = token;
@@ -401,6 +404,7 @@ mod tests {
             (|facts: &mut NodeFacts| facts.mtu_probe_ok = false) as fn(&mut NodeFacts),
             |facts| facts.additional_disks.swap(0, 1),
             |facts| facts.name = "first-voter".into(),
+            |facts| facts.address = "192.0.2.20".into(),
             |facts| facts.disk_device = "/dev/disk/by-id/alias".into(),
         ] {
             let mut invalid = request.clone();
@@ -426,9 +430,58 @@ mod tests {
             outcomes => panic!("expected one successful redemption: {outcomes:?}"),
         };
         assert_eq!(loser.code(), Code::Unauthenticated);
-        assert_eq!(winner.cert_der, CERT);
-        assert_eq!(winner.cert_serial, "02");
-        assert_eq!(winner.ca_cert_der, CA);
+        let (_, ca) = parse_x509_certificate(&winner.ca_cert_der).unwrap();
+        let (_, leaf) = parse_x509_certificate(&winner.cert_der).unwrap();
+        leaf.verify_signature(Some(ca.public_key())).unwrap();
+        assert_eq!(
+            leaf.public_key().subject_public_key.data.as_ref(),
+            key.public_key_raw()
+        );
+        assert_eq!(
+            leaf.subject()
+                .iter_common_name()
+                .next()
+                .unwrap()
+                .as_str()
+                .unwrap(),
+            winner.node_id
+        );
+        assert_eq!(
+            leaf.subject_alternative_name()
+                .unwrap()
+                .unwrap()
+                .value
+                .general_names,
+            vec![GeneralName::IPAddress(&[192, 0, 2, 11])]
+        );
+        assert!(!leaf.is_ca());
+        assert_eq!(winner.cert_serial, "66");
+        let record = raft
+            .bootstrap_node_certificate(&winner.node_id, &winner.cert_serial, &winner.cluster_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(record.issued_at_ms, NOW as i64 * 1_000);
+        assert_eq!(
+            record.not_after_ms,
+            leaf.validity().not_after.timestamp() * 1_000
+        );
+        assert_eq!(
+            leaf.validity().not_after.to_datetime().month(),
+            time::Month::March
+        );
+        assert_eq!(
+            service
+                .peers
+                .verify(
+                    &PeerCertificate(winner.cert_der.clone().into()),
+                    record.not_after_ms + 1_000,
+                )
+                .err()
+                .unwrap()
+                .code(),
+            Code::Unauthenticated,
+        );
         let config = winner.config.unwrap();
         assert_eq!(config.cluster_id, winner.cluster_id);
         assert_eq!(config.vip_address, "192.0.2.20");
@@ -483,26 +536,11 @@ mod tests {
     #[tokio::test]
     async fn issues_expiring_interactive_and_ordered_bound_tokens() {
         let dir = tempfile::tempdir().unwrap();
-        LocalBootstrapService::for_local_node(dir.path())
-            .init(Request::new(InitRequest {
-                cluster_name: "first-cluster".into(),
-                vip_address: "192.0.2.20".into(),
-                vip_prefix_len: 24,
-                facts: Some(NodeFacts {
-                    name: "first-voter".into(),
-                    address: "192.0.2.10".into(),
-                    grpc_port: 7444,
-                    ..Default::default()
-                }),
-                ..Default::default()
-            }))
-            .await
-            .unwrap();
-
+        init(dir.path()).await;
         let mut service = LocalJoinTokenService {
             raft_path: dir.path().join("raft.db"),
-            clock: FakeClock::new(SystemTime::UNIX_EPOCH + Duration::from_secs(NOW)),
-            ca_sha256: || Some([0xab; 32]),
+            clock: clock(),
+            pki: fixed_pki(dir.path()),
             new_entropy: || {
                 Ok((
                     "01890abc-def0-7000-8000-000000000001".parse().unwrap(),
@@ -520,9 +558,22 @@ mod tests {
             .await
             .expect("issue an interactive token for the initialized cluster")
             .into_inner();
+        // Preserve the existing wire vector and check the issued token uses the real CA.
         assert_eq!(
-            interactive.token,
+            encode_token(
+                "192.0.2.20".parse().unwrap(),
+                &[0xab; 32],
+                interactive.id.parse().unwrap(),
+                &[1; 32],
+            ),
             "njt_3MzQB4RJgf4bMqxlBv76jmxQr9K7sUDLG0sm2X2HuF2p6rRbdN3VhRdq76DlqZ4v51qa0bhePeRBuuzhWOqGPzK1SQTZ"
+        );
+        let mut raft = RaftStore::open(&service.raft_path).await.unwrap();
+        let ca = raft.bootstrap_ca().await.unwrap().unwrap();
+        let fingerprint = Sha256::digest(ca_der(&ca).unwrap());
+        assert_eq!(
+            decode_token_binding(&interactive.token).unwrap().1,
+            fingerprint[..16]
         );
 
         let devices = vec!["/dev/sdz".to_owned(), "/dev/sda".to_owned()];
@@ -544,7 +595,7 @@ mod tests {
         for response in [&interactive, &bound] {
             assert_eq!(response.cluster_name, "first-cluster");
             assert_eq!(response.vip_address, "192.0.2.20");
-            assert_eq!(response.ca_sha256, "ab".repeat(32));
+            assert_eq!(response.ca_sha256, lower_hex(&fingerprint));
             assert_eq!(
                 response.expires_at,
                 Some(Timestamp {
@@ -634,7 +685,6 @@ mod tests {
             );
         }
 
-        let mut raft = RaftStore::open(&service.raft_path).await.unwrap();
         assert!(raft.save_vote(1, None).await.unwrap());
         let error = service
             .create_join_token(Request::new(request))

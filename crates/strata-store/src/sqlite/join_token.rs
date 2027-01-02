@@ -1,6 +1,10 @@
 //! Persist bootstrap join token fingerprints and check their enrollment constraints.
 
-use super::{ClusterStore, RaftStore};
+use super::{
+    BootstrapVoter, ClusterStore, NodeCertificate, PeerCredential, RaftStore,
+    bootstrap::bootstrap_voter,
+    certificates::{active_peer, insert_node_certificate},
+};
 use crate::StoreError;
 use sqlx::{Connection, Row, SqliteConnection};
 use std::net::Ipv4Addr;
@@ -49,6 +53,7 @@ pub struct BootstrapJoin<'a> {
     pub node_id: &'a str,
     pub address: &'a str,
     pub grpc_port: u32,
+    pub peer: Option<PeerCredential<'a>>,
 }
 
 pub enum JoinRedemption<T, E> {
@@ -97,27 +102,6 @@ pub enum JoinMemberRole {
     Compute,
 }
 
-async fn bootstrap_cluster(
-    db: &mut SqliteConnection,
-    node_name: &str,
-) -> Result<Option<(String, String, bool)>, StoreError> {
-    // Compute admissions do not change the single bootstrap voter or its quorum.
-    Ok(sqlx::query_as(
-        "SELECT cluster.name, cluster.vip_address,
-                EXISTS (SELECT 1 FROM member WHERE member.name = ?)
-           FROM cluster CROSS JOIN raft_vote CROSS JOIN sm_applied
-          WHERE cluster.id = 1 AND cluster.management_mode = 'standalone'
-            AND raft_vote.term = 0 AND raft_vote.voted_for IS NULL
-            AND raft_vote.commit_index = 0 AND sm_applied.last_index = 0
-            AND NOT EXISTS (SELECT 1 FROM raft_log)
-            AND (SELECT count(*) FROM member WHERE role <> 'compute') = 1
-            AND EXISTS (SELECT 1 FROM member WHERE role = 'voter' AND removed_at IS NULL)",
-    )
-    .bind(node_name)
-    .fetch_optional(db)
-    .await?)
-}
-
 impl RaftStore {
     /// Issue on the first standalone voter before Raft starts. Later writes require Raft apply.
     /// The callback derives a fingerprint from the same VIP snapshot returned to the caller.
@@ -127,17 +111,23 @@ impl RaftStore {
         fingerprint: impl FnOnce(Ipv4Addr) -> (String, T),
     ) -> Result<JoinTokenIssue<T>, StoreError> {
         let mut tx = self.0.begin_with("BEGIN IMMEDIATE").await?;
-        let cluster = bootstrap_cluster(&mut tx, token.binding.node_name).await?;
-        let Some((cluster_name, vip_address, name_taken)) = cluster else {
-            tx.rollback().await?;
+        let Some(voter) = bootstrap_voter(&mut tx).await? else {
             return Ok(JoinTokenIssue::NotBootstrap);
         };
+        let name_taken: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM member WHERE name = ?)")
+                .bind(token.binding.node_name)
+                .fetch_one(&mut *tx)
+                .await?;
         if name_taken {
-            tx.rollback().await?;
             return Ok(JoinTokenIssue::NameTaken);
         }
 
-        let vip_address = vip_address.parse().map_err(sqlx::Error::decode)?;
+        let BootstrapVoter {
+            cluster_name,
+            vip_address,
+            ..
+        } = voter;
         let devices = serde_json::to_string(token.binding.additional_disk_devices)
             .map_err(|error| StoreError::Database(Box::new(error)))?;
         let (token_hash, response) = fingerprint(vip_address);
@@ -171,7 +161,7 @@ impl RaftStore {
         join: BootstrapJoin<'_>,
         now: impl FnOnce() -> Result<i64, E>,
         validate: impl FnOnce() -> Result<(), E>,
-        certificate: impl FnOnce() -> Result<T, E>,
+        certificate: impl FnOnce(i64) -> Result<(NodeCertificate, T), E>,
     ) -> Result<JoinRedemption<T, E>, StoreError> {
         let mut tx = self.0.begin_with("BEGIN IMMEDIATE").await?;
         let now_ms = match now() {
@@ -198,13 +188,20 @@ impl RaftStore {
             JoinTokenValidation::NameTaken => return Ok(JoinRedemption::NameTaken),
             JoinTokenValidation::ConfirmLocally | JoinTokenValidation::Bound => {}
         }
-        if bootstrap_cluster(&mut tx, join.binding.node_name)
-            .await?
-            .is_none()
-        {
+        if bootstrap_voter(&mut tx).await?.is_none() {
             return Ok(JoinRedemption::Unavailable);
         }
 
+        if let Some(peer) = &join.peer
+            && !active_peer(&mut tx, peer, now_ms).await?
+        {
+            return Ok(JoinRedemption::Unauthenticated);
+        }
+
+        // Only the bootstrap voter may receive a TLS identity for the service VIP.
+        if join.address == vip {
+            return Ok(JoinRedemption::AddressTaken);
+        }
         if let Err(error) = validate() {
             return Ok(JoinRedemption::Rejected(error));
         }
@@ -266,13 +263,14 @@ impl RaftStore {
         }
 
         let members = join_members(&mut tx).await?;
-        let certificate = match certificate() {
+        let (record, certificate) = match certificate(now_ms) {
             Ok(certificate) => certificate,
             Err(error) => {
                 tx.rollback().await?;
                 return Ok(JoinRedemption::Rejected(error));
             }
         };
+        insert_node_certificate(&mut tx, join.node_id, &record).await?;
         tx.commit().await?;
         Ok(JoinRedemption::Granted {
             cluster,

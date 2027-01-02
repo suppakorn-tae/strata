@@ -1,0 +1,345 @@
+//! Exercise local bootstrap RPC routing and VIP TLS over in-memory connections.
+
+use std::{
+    io,
+    os::unix::fs::MetadataExt,
+    pin::Pin,
+    task::{Context, Poll},
+    time::Duration,
+};
+
+use hyper_util::rt::TokioIo;
+use prost::Message;
+use rcgen::{BasicConstraints, CertificateParams, ExtendedKeyUsagePurpose, IsCa, Issuer};
+use sha2::{Digest, Sha256};
+use strata_store::RaftStore;
+use stratad::{
+    SystemClock,
+    join_transport::{encode_token, pinned_join_endpoint},
+    wire::{
+        CheckPeerAccessRequest, CheckPeerAccessResponse, ClusterStatus, CreateJoinTokenRequest,
+        CreateJoinTokenResponse, InitRequest, JoinRequest, JoinResponse, NodeFacts,
+    },
+};
+use tokio::io::{AsyncRead, AsyncWrite, DuplexStream, ReadBuf};
+use tokio_stream::StreamExt;
+use tonic::{
+    Code, Request, Status,
+    client::Grpc,
+    service::Routes,
+    transport::{
+        Certificate, Channel, ClientTlsConfig, Endpoint, Identity, Server,
+        server::{Connected, Router, TcpConnectInfo},
+    },
+};
+use tower::service_fn;
+use uuid::Uuid;
+
+use crate::{
+    bootstrap_service::LocalBootstrapService,
+    bootstrap_transport::BootstrapTransport,
+    cluster_pki::{
+        ClusterPki, ca_der,
+        fixtures::{csr, fixed_key},
+    },
+    join_service::clock_ms,
+    join_token_service::{LocalJoinTokenService, lower_hex},
+    local_status::membership_routes,
+};
+
+const VIP: &str = "192.0.2.20";
+const PORT: u16 = 7444;
+const JOIN_RPC: &str = "/strata.v1.JoinService/Join";
+const PEER_RPC: &str = "/strata.v1.PeerService/CheckPeerAccess";
+
+#[tokio::test]
+async fn production_token_rpc_pins_initialized_cluster_ca() {
+    let dir = tempfile::tempdir().unwrap();
+    let state_dir = dir.path();
+    let pki_dir = state_dir.join("pki");
+    let pki = ClusterPki::for_local_node(&pki_dir);
+    // The sandbox disallows Unix sockets. Keep the same RPC routes and production
+    // handlers, substituting only the local transport's root credential check.
+    let local = membership_routes(
+        Routes::default(),
+        LocalBootstrapService::for_local_node(state_dir),
+        LocalJoinTokenService::for_local_node(state_dir, pki.clone()),
+        |request, _| Ok(request),
+    );
+    let admin = connect(
+        Server::builder().add_routes(local),
+        Endpoint::from_static("http://localhost"),
+    )
+    .await
+    .unwrap();
+
+    let init: ClusterStatus = rpc(
+        admin.clone(),
+        "/strata.v1.BootstrapService/Init",
+        InitRequest {
+            cluster_name: "local-cluster".into(),
+            vip_address: VIP.into(),
+            vip_prefix_len: 24,
+            facts: Some(NodeFacts {
+                name: "first-voter".into(),
+                address: "192.0.2.10".into(),
+                grpc_port: PORT.into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(init.voters, 1);
+
+    let token: CreateJoinTokenResponse = rpc(
+        admin.clone(),
+        "/strata.v1.ClusterService/CreateJoinToken",
+        CreateJoinTokenRequest {
+            node_name: "joining-node".into(),
+            ttl_s: 30,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let mut store = RaftStore::open(&state_dir.join("raft.db")).await.unwrap();
+    let ca = store.bootstrap_ca().await.unwrap().unwrap();
+    let der = ca_der(&ca).unwrap();
+    let (_, root) = x509_parser::parse_x509_certificate(&der).unwrap();
+    assert!(root.is_ca());
+    root.verify_signature(None).unwrap();
+    assert_eq!(ca.id, init.cluster_id);
+    assert_eq!(ca.key_version, 1);
+    assert_eq!(ca.nonce.len(), 12);
+    assert!(ca.sealed_key.len() > 16);
+    assert_eq!(
+        ca.not_before_ms,
+        root.validity().not_before.timestamp() * 1_000
+    );
+    assert_eq!(
+        ca.not_after_ms,
+        root.validity().not_after.timestamp() * 1_000
+    );
+    assert_eq!(
+        root.validity().not_after.to_datetime().year(),
+        root.validity().not_before.to_datetime().year() + 10,
+    );
+    assert_eq!(token.ca_sha256, lower_hex(&Sha256::digest(&der)));
+
+    for file in ["bootstrap-ca.seal", "bootstrap-voter.key"] {
+        assert_eq!(
+            std::fs::metadata(pki_dir.join(file)).unwrap().mode() & 0o777,
+            0o600
+        );
+    }
+    let server = async || {
+        let transport = BootstrapTransport::load(state_dir, &pki)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(transport.address, format!("{VIP}:{PORT}").parse().unwrap());
+        transport
+            .routes(|| SystemClock, || Uuid::from_u128(110))
+            .unwrap()
+    };
+
+    let key = fixed_key(61).unwrap();
+    let join = JoinRequest {
+        token: token.token.clone(),
+        csr_der: csr(&key),
+        facts: Some(NodeFacts {
+            name: "joining-node".into(),
+            address: "192.0.2.11".into(),
+            grpc_port: PORT.into(),
+            disk_device: "/dev/sdb".into(),
+            disk_bytes: 4096,
+            mtu_probe_ok: true,
+            ..Default::default()
+        }),
+    };
+    let admin_join = rpc::<_, JoinResponse>(admin, JOIN_RPC, join.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(admin_join.code(), Code::Unimplemented);
+
+    let wrong_pin = encode_token(
+        VIP.parse().unwrap(),
+        &[31; 32],
+        Uuid::from_u128(99),
+        &[1; 32],
+    );
+    assert!(
+        connect(
+            server().await,
+            pinned_join_endpoint(&wrong_pin, PORT).unwrap()
+        )
+        .await
+        .is_err()
+    );
+
+    let foreign = foreign_identity();
+    let endpoint = Endpoint::from_shared(format!("https://{VIP}:{PORT}"))
+        .unwrap()
+        .tls_config(
+            ClientTlsConfig::new()
+                .ca_certificate(Certificate::from_pem(&ca.cert_pem))
+                .identity(foreign),
+        )
+        .unwrap();
+    // TLS authentication can close the connection before gRPC has a stream.
+    if let Ok(channel) = connect(server().await, endpoint).await {
+        let error = rpc::<_, JoinResponse>(channel, JOIN_RPC, join.clone())
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            error.code(),
+            Code::Unavailable | Code::Unauthenticated
+        ));
+    }
+
+    let bootstrap = connect(
+        server().await,
+        pinned_join_endpoint(&token.token, PORT).unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        rpc::<_, CheckPeerAccessResponse>(
+            bootstrap.clone(),
+            PEER_RPC,
+            CheckPeerAccessRequest::default()
+        )
+        .await
+        .unwrap_err()
+        .code(),
+        Code::Unauthenticated
+    );
+    let joined: JoinResponse = rpc(bootstrap, JOIN_RPC, join).await.unwrap();
+    assert_eq!(joined.members.len(), 2);
+    assert_eq!(joined.ca_cert_der, der.as_ref());
+
+    let leaf = pem::encode(&pem::Pem::new("CERTIFICATE", joined.cert_der));
+    let identity = Identity::from_pem(leaf, key.serialize_pem());
+    let endpoint = Endpoint::from_shared(format!("https://{VIP}:{PORT}"))
+        .unwrap()
+        .tls_config(
+            ClientTlsConfig::new()
+                .ca_certificate(Certificate::from_pem(&ca.cert_pem))
+                .identity(identity),
+        )
+        .unwrap();
+    let peer = connect(server().await, endpoint).await.unwrap();
+    let check = CheckPeerAccessRequest {
+        peer_node_id: joined.node_id,
+        peer_cert_serial: joined.cert_serial.clone(),
+    };
+    let granted: CheckPeerAccessResponse =
+        rpc(peer.clone(), PEER_RPC, check.clone()).await.unwrap();
+    assert_eq!(granted.checked_at.unwrap().term, 0);
+    assert!(
+        store
+            .revoke_certificate_for_test(&joined.cert_serial, clock_ms(&SystemClock).unwrap())
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        rpc::<_, CheckPeerAccessResponse>(peer, PEER_RPC, check)
+            .await
+            .unwrap_err()
+            .code(),
+        Code::Unauthenticated
+    );
+}
+
+fn foreign_identity() -> Identity {
+    let ca_key = fixed_key(42).unwrap();
+    let mut params = CertificateParams::default();
+    params.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
+    let root = params.self_signed(&ca_key).unwrap();
+    let issuer = Issuer::new(params, ca_key);
+    let key = fixed_key(43).unwrap();
+    let mut params = CertificateParams::default();
+    params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ClientAuth];
+    let leaf = params.signed_by(&key, &issuer).unwrap();
+    Identity::from_pem(leaf.pem() + &root.pem(), key.serialize_pem())
+}
+
+async fn rpc<I, O>(channel: Channel, method: &'static str, request: I) -> Result<O, Status>
+where
+    I: Message + Send + Sync + 'static,
+    O: Message + Default + Send + Sync + 'static,
+{
+    let mut client = Grpc::new(channel);
+    client
+        .ready()
+        .await
+        .map_err(|error| Status::unavailable(error.to_string()))?;
+    client
+        .unary(
+            Request::new(request),
+            method.parse().unwrap(),
+            tonic_prost::ProstCodec::<I, O>::default(),
+        )
+        .await
+        .map(tonic::Response::into_inner)
+}
+
+async fn connect(server: Router, endpoint: Endpoint) -> Result<Channel, tonic::transport::Error> {
+    let (client, server_io) = tokio::io::duplex(16_384);
+    let incoming =
+        tokio_stream::once(Ok::<_, io::Error>(MemoryTcp(server_io))).chain(tokio_stream::pending());
+    tokio::spawn(server.serve_with_incoming(incoming));
+    let mut client = Some(client);
+    endpoint
+        .timeout(Duration::from_secs(2))
+        .connect_timeout(Duration::from_secs(2))
+        .connect_with_connector(service_fn(move |_| {
+            let stream = client.take().map(TokioIo::new);
+            async { stream.ok_or_else(|| io::Error::other("test stream already used")) }
+        }))
+        .await
+}
+
+// Tonic's TLS middleware exposes peer certificates for TcpConnectInfo.
+struct MemoryTcp(DuplexStream);
+
+impl Connected for MemoryTcp {
+    type ConnectInfo = TcpConnectInfo;
+
+    fn connect_info(&self) -> Self::ConnectInfo {
+        TcpConnectInfo {
+            local_addr: None,
+            remote_addr: None,
+        }
+    }
+}
+
+impl AsyncRead for MemoryTcp {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.0).poll_read(cx, buf)
+    }
+}
+
+impl AsyncWrite for MemoryTcp {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.0).poll_write(cx, buf)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.0).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.0).poll_shutdown(cx)
+    }
+}

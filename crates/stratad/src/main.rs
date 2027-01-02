@@ -1,13 +1,17 @@
 //! Starts the Strata node daemon.
 
 mod bootstrap_service;
+mod bootstrap_transport;
+mod cluster_pki;
 mod config;
-// Production exposure waits for the leader's VIP transport in S03-04.
-#[cfg(test)]
 mod join_service;
 mod join_token_service;
+mod key_seal;
 mod local_socket;
 mod local_status;
+#[cfg(test)]
+mod membership_tests;
+mod peer_tls;
 #[cfg(test)]
 mod proposal_tests;
 
@@ -21,6 +25,7 @@ use thiserror::Error;
 
 use crate::{
     bootstrap_service::LocalBootstrapService,
+    cluster_pki::ClusterPki,
     config::{Config, ConfigSource, FileConfigSource},
     join_token_service::LocalJoinTokenService,
 };
@@ -87,7 +92,8 @@ async fn run(
     let (config, node_db, proposals) =
         prepare_local_services(config_path, config_source, proposals).await?;
     let bootstrap = LocalBootstrapService::for_local_node(config.state_dir());
-    let join_tokens = LocalJoinTokenService::for_local_node(config.state_dir());
+    let pki = ClusterPki::for_local_node(config.pki_dir());
+    let join_tokens = LocalJoinTokenService::for_local_node(config.state_dir(), pki.clone());
     let socket_path = config.socket_path();
     let socket_error = |source| StartupError::LocalSocket {
         path: socket_path.to_owned(),
@@ -100,6 +106,7 @@ async fn run(
         result = local_status::serve(listener, node_db, proposals, bootstrap, join_tokens) => {
             result.map_err(StartupError::ServeLocal)
         },
+        _ = bootstrap_transport::serve(config.state_dir(), pki) => Ok(()),
         result = tokio::signal::ctrl_c() => result.map_err(StartupError::WaitForShutdown),
     };
     let cleanup = socket_file.remove(socket_path).await.map_err(socket_error);

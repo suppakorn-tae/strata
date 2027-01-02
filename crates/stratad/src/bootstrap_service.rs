@@ -33,6 +33,17 @@ impl LocalBootstrapService<SystemClock> {
     }
 }
 
+#[cfg(test)]
+impl LocalBootstrapService<stratad::FakeClock> {
+    pub(crate) fn for_test(state_dir: &Path, clock: stratad::FakeClock) -> Self {
+        Self {
+            state_dir: state_dir.to_owned(),
+            clock,
+            new_ids: || (Uuid::from_u128(100), Uuid::from_u128(101)),
+        }
+    }
+}
+
 #[tonic::async_trait]
 impl<C: Clock + Send + Sync + 'static> BootstrapService for LocalBootstrapService<C> {
     async fn init(&self, request: Request<InitRequest>) -> Result<Response<ClusterStatus>, Status> {

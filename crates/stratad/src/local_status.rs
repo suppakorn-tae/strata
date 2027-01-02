@@ -6,8 +6,8 @@ use stratad::{
     store_service::LocalStoreService,
     wire::{
         GetNodeStatusRequest, NodeStatusReport,
-        bootstrap_service_server::BootstrapServiceServer,
-        cluster_service_server::ClusterServiceServer,
+        bootstrap_service_server::{BootstrapService, BootstrapServiceServer},
+        cluster_service_server::{ClusterService, ClusterServiceServer},
         node_admin_service_server::{NodeAdminService, NodeAdminServiceServer},
         store_service_server::StoreServiceServer,
     },
@@ -54,20 +54,35 @@ pub(crate) async fn serve(
     bootstrap: LocalBootstrapService<SystemClock>,
     join_tokens: LocalJoinTokenService<SystemClock>,
 ) -> Result<(), tonic::transport::Error> {
+    let local = routes(store, proposals, |request| {
+        require_root(request, "local Nephos proposals require a root peer")
+    });
     Server::builder()
-        .add_routes(routes(store, proposals, |request| {
-            require_root(request, "local Nephos proposals require a root peer")
-        }))
-        .add_service(BootstrapServiceServer::with_interceptor(
+        .add_routes(membership_routes(
+            local,
             bootstrap,
-            |request| require_root(request, "local cluster initialization requires a root peer"),
-        ))
-        .add_service(ClusterServiceServer::with_interceptor(
             join_tokens,
-            |request| require_root(request, "local join token issuance requires a root peer"),
+            require_root,
         ))
         .serve_with_incoming(UnixListenerStream::new(listener))
         .await
+}
+
+pub(crate) fn membership_routes(
+    local: Routes,
+    bootstrap: impl BootstrapService,
+    join_tokens: impl ClusterService,
+    authorize: fn(Request<()>, &'static str) -> Result<Request<()>, Status>,
+) -> Routes {
+    local
+        .add_service(BootstrapServiceServer::with_interceptor(
+            bootstrap,
+            move |request| authorize(request, "local cluster initialization requires a root peer"),
+        ))
+        .add_service(ClusterServiceServer::with_interceptor(
+            join_tokens,
+            move |request| authorize(request, "local join token issuance requires a root peer"),
+        ))
 }
 
 pub(crate) fn routes(

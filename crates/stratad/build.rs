@@ -1,4 +1,4 @@
-//! Generate the served local RPCs from the checked-in Strata descriptor.
+//! Generate the daemon RPCs from the checked-in Strata descriptor.
 
 use prost::Message;
 use prost_types::FileDescriptorSet;
@@ -13,6 +13,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "BootstrapService" => &["Init"],
                 "ClusterService" => &["CreateJoinToken"],
                 "JoinService" => &["Join"],
+                "PeerService" => &["CheckPeerAccess"],
                 _ => return false,
             };
             service
