@@ -51,6 +51,8 @@ To pin a release, replace `latest/download` with `download/vX.Y.Z`. For independ
 
 The script requires systemd, curl, coreutils and OpenSSL 3. It verifies the signed manifest, binary digest and version before replacing `/usr/local/bin/stratad`. It preserves existing `/etc/strata/strata.toml` and state, replaces the service unit and restarts `stratad.service`. Put overrides in a systemd drop-in. The dynamic service user needs access to any custom paths. The defaults use systemd-managed `/var/lib/strata` and `/run/strata`.
 
+The installer writes numbered steps and the failing phase to stderr. Interactive terminals show cyan progress, green success, yellow preserved settings and red errors. Redirect stderr for plain logs or run `sudo env NO_COLOR=1 sh install.sh`. Follow daemon logs with `journalctl -u stratad.service -f`.
+
 ## Rehearsal evidence
 
 Installer PRs test the packaged executable on both native architectures with disposable keys. Debian 13 containers verify the service unit and start the daemon directly. Ubuntu runners test service activation under systemd. Both check tampering and reinstallation. Record live Debian 13 systemd upgrades separately before closing [#179](https://github.com/suppakorn-tae/strata/issues/179).
