@@ -8,7 +8,9 @@ cp Cargo.toml Cargo.lock verify/
 for package in strata-contracts strata-store stratad; do
     dest="verify/crates/$package"
     mkdir "$dest"
-    tar -xzf "target/package/$package-${1#v}.crate" --strip-components=1 -C "$dest"
+    archive=$package
+    if [[ "$package" == strata-store ]]; then archive=stratad-store; fi
+    tar -xzf "target/package/$archive-${1#v}.crate" --strip-components=1 -C "$dest"
     # Restore local paths for the unpublished siblings.
     cp "$dest/Cargo.toml.orig" "$dest/Cargo.toml"
 done
