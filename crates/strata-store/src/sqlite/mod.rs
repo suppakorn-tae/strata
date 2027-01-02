@@ -20,7 +20,10 @@ pub use install_snapshot::{
     InstallSnapshotChunk, InstallSnapshotMeta, InstallSnapshotSource, SnapshotPartMeta,
     StagedSnapshot, stage_install_snapshot,
 };
-pub use join_token::{BootstrapJoinToken, JoinTokenBinding, JoinTokenIssue, JoinTokenValidation};
+pub use join_token::{
+    BootstrapJoin, BootstrapJoinToken, JoinCluster, JoinMember, JoinMemberRole, JoinRedemption,
+    JoinTokenBinding, JoinTokenIssue, JoinTokenValidation,
+};
 #[cfg(feature = "test-fixtures")]
 pub use nephos::create_nephos_fixture;
 pub use nephos::{

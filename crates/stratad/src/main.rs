@@ -2,6 +2,9 @@
 
 mod bootstrap_service;
 mod config;
+// Production exposure waits for the leader's VIP transport in S03-04.
+#[cfg(test)]
+mod join_service;
 mod join_token_service;
 mod local_socket;
 mod local_status;
