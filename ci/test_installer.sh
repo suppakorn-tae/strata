@@ -24,11 +24,16 @@ cp "$asset" "$mock/original"
 for target in "$asset" "$assets/SHA256SUMS" "$assets/SHA256SUMS.sig"; do
     cp "$target" "$mock/clean"
     printf 'invalid' >> "$target"
-    if sh "$assets/install.sh"; then exit 1; fi
+    if sh "$assets/install.sh" 2>"$mock/error"; then exit 1; fi
+    grep -F '[ERROR]' "$mock/error"
+    grep -F 'failed at step 3/5' "$mock/error"
     cp "$mock/clean" "$target"
     test ! -e /usr/local/bin/stratad
 done
-sh "$assets/install.sh"
+sh "$assets/install.sh" 2>"$mock/log" || { cat "$mock/log"; exit 1; }
+cat "$mock/log"
+grep -F "[OK] Strata $TAG (linux/$ARCH) is active" "$mock/log"
+if grep -q $'\033' "$mock/log"; then exit 1; fi
 test "$(/usr/local/bin/stratad --version)" = "stratad ${TAG#v}"
 if [[ -e /.dockerenv ]]; then
     systemd-analyze verify /etc/systemd/system/stratad.service
@@ -48,7 +53,8 @@ if [[ -e /.dockerenv ]]; then
 fi
 echo '# retained' >> /etc/strata/strata.toml
 echo keep > /var/lib/strata/sentinel
-sh "$assets/install.sh"
+NO_COLOR=1 sh "$assets/install.sh" 2>"$mock/upgrade" || { cat "$mock/upgrade"; exit 1; }
+grep -F '[KEEP]' "$mock/upgrade"
 grep -qx '# retained' /etc/strata/strata.toml
 grep -qx keep /var/lib/strata/sentinel
 cmp "$mock/original" /usr/local/bin/stratad
