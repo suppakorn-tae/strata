@@ -1,0 +1,39 @@
+# Inspect configuration on trusted main without checking out or executing repository code.
+name: Release provisioning
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/release-preflight.yml]
+  workflow_dispatch:
+permissions: {}
+jobs:
+  configuration:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: release
+    steps:
+      - name: Report presence only
+        env:
+          TOKEN_SET: ${{ secrets.CARGO_REGISTRY_TOKEN != '' }}
+          KEY_SET: ${{ secrets.RELEASE_SIGNING_KEY != '' }}
+          PIN_SET: ${{ vars.RELEASE_KEY_SHA256 != '' }}
+        run: |
+          for field in TOKEN_SET KEY_SET PIN_SET; do
+            if [[ "${!field}" == true ]]; then
+              echo "$field configured" | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::warning::$field missing"
+              echo "$field missing" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+      - name: Check public registry entries without sending credentials
+        run: |
+          for crate in strata-contracts strata-store stratad; do
+            code=$(curl --silent --show-error --retry 2 -o /dev/null -w '%{http_code}' "https://index.crates.io/st/ra/$crate")
+            case "$code" in
+              404) echo "$crate has no public index entry" ;;
+              200) echo "$crate exists. Verify ownership before publishing." ;;
+              *) echo "::warning::Could not check $crate (HTTP $code)" ;;
+            esac
+          done | tee -a "$GITHUB_STEP_SUMMARY"
