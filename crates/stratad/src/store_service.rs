@@ -12,7 +12,7 @@ use strata_store::{
 use tokio::{
     fs,
     sync::Mutex,
-    time::{sleep, timeout},
+    time::{Instant, sleep_until, timeout, timeout_at},
 };
 use tonic::{Request, Response, Status};
 
@@ -25,6 +25,8 @@ use crate::{
 };
 
 const PROPOSE_TIMEOUT: Duration = Duration::from_secs(5);
+const WAIT_APPLIED_FINAL_CHECK_LEAD: Duration = Duration::from_millis(5);
+const WAIT_APPLIED_ZERO_CHECK_TIMEOUT: Duration = Duration::from_millis(100);
 
 #[derive(Default)]
 pub struct LocalStoreService {
@@ -116,23 +118,46 @@ fn wait_applied_response(
     let response = state_response(state)?;
     (response.get_ref().nephos_applied_index >= min_index)
         .then_some(response)
-        .ok_or_else(|| Status::deadline_exceeded("Nephos applied index did not catch up"))
+        .ok_or_else(applied_deadline_exceeded)
+}
+
+fn applied_deadline_exceeded() -> Status {
+    Status::deadline_exceeded("Nephos applied index did not catch up")
 }
 
 async fn wait_for_applied_state(
     reader: &RaftStateReader,
     min_index: u64,
     wait: impl Future<Output = Result<RaftStoreState, StoreError>>,
-    deadline: impl Future<Output = ()>,
+    final_check_at: impl Future<Output = ()>,
+    deadline: Instant,
 ) -> Result<Response<StoreState>, Status> {
-    let state = tokio::select! {
-        biased;
-        state = wait => state,
-        // Progress can become durable between polls or during a cancelled read.
-        // Check it once outside the expired timer before reporting a deadline.
-        () = deadline => reader.read().await,
+    let final_check = async {
+        final_check_at.await;
+        if Instant::now() > deadline {
+            return None;
+        }
+        // A missed or failed extra check leaves the regular waiter active.
+        reader
+            .read()
+            .await
+            .ok()
+            .filter(|state| state.nephos_applied_index >= min_index)
     };
-    wait_applied_response(state, min_index)
+    let state = timeout_at(deadline, async {
+        tokio::select! {
+            state = wait => state,
+            Some(state) = final_check => Ok(state),
+        }
+    })
+    .await
+    .map_err(|_| applied_deadline_exceeded())?;
+
+    // A read that wins the timer race may have observed a commit after the cutoff.
+    if Instant::now() > deadline {
+        return Err(applied_deadline_exceeded());
+    }
+    state_response(state)
 }
 
 #[tonic::async_trait]
@@ -185,13 +210,21 @@ impl StoreService for LocalStoreService {
         let reader = self.state_reader()?;
         // A zero budget allows one state check without waiting for progress.
         if request.timeout_ms == 0 {
-            return wait_applied_response(reader.read().await, request.min_index);
+            let state = timeout(WAIT_APPLIED_ZERO_CHECK_TIMEOUT, reader.read())
+                .await
+                .map_err(|_| applied_deadline_exceeded())?;
+            return wait_applied_response(state, request.min_index);
         }
+        let budget = Duration::from_millis(u64::from(request.timeout_ms));
+        let deadline = Instant::now() + budget;
+        let final_check_lead = WAIT_APPLIED_FINAL_CHECK_LEAD.min(budget / 2);
+        // Give cross-process replay one more check before expiry, even during the poll sleep.
         wait_for_applied_state(
             reader,
             request.min_index,
             reader.wait_applied(request.min_index),
-            sleep(Duration::from_millis(u64::from(request.timeout_ms))),
+            sleep_until(deadline - final_check_lead),
+            deadline,
         )
         .await
     }
@@ -250,6 +283,9 @@ mod tests {
     use tokio::{process::Command, sync::Notify};
     use tonic::Code;
 
+    const REPLAY_DIR: &str = "STRATA_TEST_WAIT_APPLIED_REPLAY_DIR";
+    const APPLY_INDEX: u64 = 1;
+
     #[tokio::test]
     async fn propose_distinguishes_missing_base_from_explicit_zero() {
         let service = LocalStoreService::default();
@@ -272,7 +308,6 @@ mod tests {
     #[tokio::test]
     async fn wait_applied_checks_durable_progress_at_deadline()
     -> Result<(), Box<dyn std::error::Error>> {
-        const REPLAY_DIR: &str = "STRATA_TEST_WAIT_APPLIED_REPLAY_DIR";
         if let Some(path) = std::env::var_os(REPLAY_DIR) {
             let path = PathBuf::from(path);
             RaftStore::open(&path.join("raft.db"))
@@ -285,53 +320,93 @@ mod tests {
             return Ok(());
         }
 
+        let dir = committed_entry().await?;
+        let service = LocalStoreService::for_local_node(dir.path()).await?;
+        let reader = service.state_reader()?;
+        let missed = Notify::new();
+        let wait = reader.wait_applied_with_poll(APPLY_INDEX, async || {
+            // Mark the first miss and keep the next periodic poll beyond the deadline.
+            missed.notify_one();
+            pending().await
+        });
+        let final_check_at = async {
+            missed.notified().await;
+            // Start the in-budget final check only after replay commits during the poll sleep.
+            replay_in_child(dir.path()).await.unwrap();
+        };
+        let state = wait_for_applied_state(
+            reader,
+            APPLY_INDEX,
+            wait,
+            final_check_at,
+            Instant::now() + Duration::from_secs(5),
+        )
+        .await?
+        .into_inner();
+        assert_eq!((state.commit_index, state.nephos_applied_index), (1, 1));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn wait_applied_rejects_replay_after_deadline() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let dir = committed_entry().await?;
+        let service = LocalStoreService::for_local_node(dir.path()).await?;
+        let reader = service.state_reader()?;
+        let missed = Notify::new();
+        let wait = reader.wait_applied_with_poll(APPLY_INDEX, async || {
+            missed.notify_one();
+            pending().await
+        });
+        tokio::pin!(wait);
+        timeout(Duration::from_secs(5), async {
+            tokio::select! {
+                () = missed.notified() => {},
+                state = &mut wait => panic!("replay has not started: {state:?}"),
+            }
+            let deadline = Instant::now();
+            // Withhold handling of the expired deadline until replay has committed.
+            replay_in_child(dir.path()).await?;
+            assert_eq!(reader.read().await?.nephos_applied_index, APPLY_INDEX);
+            let result =
+                wait_for_applied_state(reader, APPLY_INDEX, wait, async {}, deadline).await;
+            assert_eq!(result.unwrap_err().code(), Code::DeadlineExceeded);
+            Ok::<_, Box<dyn std::error::Error>>(())
+        })
+        .await??;
+        Ok(())
+    }
+
+    async fn committed_entry() -> Result<tempfile::TempDir, Box<dyn std::error::Error>> {
         let dir = tempfile::tempdir()?;
         let changeset = create_nephos_fixture(dir.path()).await?;
         let mut raft = RaftStore::open(&dir.path().join("raft.db")).await?;
         let entry = RaftLogEntry {
             term: 1,
-            index: 1,
+            index: APPLY_INDEX,
             owner: RaftEntryOwner::Nephos,
             payload: &changeset,
         };
         assert!(raft.append_entries(0, 0, &[entry], entry.index).await?);
         raft.close().await?;
+        Ok(dir)
+    }
 
-        let service = LocalStoreService::for_local_node(dir.path()).await?;
-        let reader = service.state_reader()?;
-        let missed = Notify::new();
-        let wait = reader.wait_applied_with_poll(entry.index, async || {
-            // Mark the first miss and keep the next periodic poll beyond the deadline.
-            missed.notify_one();
-            pending().await
-        });
-        let test_binary = std::env::current_exe()?;
-        let deadline = async {
-            missed.notified().await;
-            // Expire the budget after replay has committed without notifying this process.
-            let replay = Command::new(test_binary)
-                .args([
-                    "--exact",
-                    "store_service::tests::wait_applied_checks_durable_progress_at_deadline",
-                ])
-                .env(REPLAY_DIR, dir.path())
-                .kill_on_drop(true)
-                .output()
-                .await
-                .expect("run the replay test process");
-            assert!(
-                replay.status.success(),
-                "{}",
-                String::from_utf8_lossy(&replay.stdout)
-            );
-        };
-        let state = timeout(
-            Duration::from_secs(5),
-            wait_for_applied_state(reader, entry.index, wait, deadline),
-        )
-        .await??
-        .into_inner();
-        assert_eq!((state.commit_index, state.nephos_applied_index), (1, 1));
+    async fn replay_in_child(path: &Path) -> std::io::Result<()> {
+        let replay = Command::new(std::env::current_exe()?)
+            .args([
+                "--exact",
+                "store_service::tests::wait_applied_checks_durable_progress_at_deadline",
+            ])
+            .env(REPLAY_DIR, path)
+            .kill_on_drop(true)
+            .output()
+            .await?;
+        assert!(
+            replay.status.success(),
+            "{}",
+            String::from_utf8_lossy(&replay.stdout)
+        );
         Ok(())
     }
 }
