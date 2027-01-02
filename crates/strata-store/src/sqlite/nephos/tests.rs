@@ -1,12 +1,137 @@
 //! Verify proposal apply, rollback, and replay against a file-backed Nephos copy.
 use crate::{
     NephosProposal, NephosProposalError, NephosProposalRuntime, RaftEntryOwner, RaftLogEntry,
-    RaftStore, StoreError,
+    RaftStore, RaftStoreState, StoreError,
 };
 use sqlx::{ConnectOptions, Connection, sqlite::SqliteConnectOptions};
-use std::{path::Path, process::Command};
+use std::{future::pending, path::Path, process::Command, time::Duration};
+use tokio::{sync::Notify, time::timeout};
 
 use super::fixtures::{create_databases, insert_changeset};
+
+#[tokio::test]
+async fn store_state_reports_persisted_snapshot_positions() -> Result<(), Box<dyn std::error::Error>>
+{
+    let dir = tempfile::tempdir_in(".")?;
+    let raft_path = dir.path().join("raft.db");
+    let nephos_path = dir.path().join("nephos.db");
+    let mut nephos = create_databases(&raft_path, &nephos_path).await?;
+    let mut raft = RaftStore::open(&raft_path).await?;
+    sqlx::raw_sql(
+        "UPDATE raft_vote SET term = 5, commit_index = 12, commit_term = 4 WHERE id = 1;
+         UPDATE sm_applied SET last_index = 11, last_term = 4, membership_index = 7 WHERE id = 1;
+         UPDATE raft_purged SET last_index = 7, last_term = 3 WHERE id = 1;
+         INSERT INTO raft_snapshot (owner, last_index, last_term, path, size_bytes, sha256, taken_at)
+         VALUES ('strata', 9, 4, 'strata-snapshot.db', 0, printf('%064d', 0), 0),
+                ('nephos', 8, 3, 'nephos-snapshot.db', 0, printf('%064d', 0), 0);",
+    )
+    .execute(&mut raft.0)
+    .await?;
+    sqlx::query("UPDATE store_applied SET raft_index = 10, raft_term = 4 WHERE id = 1")
+        .execute(&mut nephos)
+        .await?;
+
+    assert_eq!(
+        raft.state_reader(&nephos_path).read().await?,
+        RaftStoreState {
+            commit_index: 12,
+            nephos_applied_index: 10,
+            strata_applied_index: 11,
+            nephos_snapshot_index: 8,
+            strata_snapshot_index: 9,
+            purged_index: 7,
+            term: 5,
+        }
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn store_state_retries_when_nephos_applies_between_reads()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir_in(".")?;
+    let raft_path = dir.path().join("raft.db");
+    let nephos_path = dir.path().join("nephos.db");
+    create_databases(&raft_path, &nephos_path)
+        .await?
+        .close()
+        .await?;
+    let mut raft = RaftStore::open(&raft_path).await?;
+    assert!(raft.save_vote(3, None).await?);
+    let changeset = insert_changeset(1, b"proposal")?;
+    let entry = RaftLogEntry {
+        term: 3,
+        index: 1,
+        owner: RaftEntryOwner::Nephos,
+        payload: &changeset,
+    };
+    let blank = RaftLogEntry {
+        index: 2,
+        owner: RaftEntryOwner::Blank,
+        payload: b"",
+        ..entry
+    };
+    let reader = raft.state_reader(&nephos_path);
+    let mut attempts = 0;
+    let state = reader
+        .read_consistent(async || {
+            attempts += 1;
+            if attempts == 1 {
+                assert!(raft.append_entries(0, 0, &[entry], 1).await?);
+                raft.apply_committed_nephos(&nephos_path, entry, apply_changeset)
+                    .await?;
+                assert!(raft.append_entries(3, 1, &[blank], 2).await?);
+            }
+            Ok(())
+        })
+        .await?;
+    assert_eq!(attempts, 2);
+    assert_eq!((state.commit_index, state.nephos_applied_index), (2, 1));
+    Ok(())
+}
+
+#[tokio::test]
+async fn wait_applied_wakes_on_replay_after_first_missed_read()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir_in(".")?;
+    let raft_path = dir.path().join("raft.db");
+    let nephos_path = dir.path().join("nephos.db");
+    create_databases(&raft_path, &nephos_path)
+        .await?
+        .close()
+        .await?;
+    let mut raft = RaftStore::open(&raft_path).await?;
+    let changeset = insert_changeset(1, b"proposal")?;
+    let entry = RaftLogEntry {
+        term: 3,
+        index: 1,
+        owner: RaftEntryOwner::Nephos,
+        payload: &changeset,
+    };
+    assert!(raft.append_entries(0, 0, &[entry], 1).await?);
+    raft.close().await?;
+
+    let reader = crate::RaftStateReader::new(&raft_path, &nephos_path);
+    let missed = Notify::new();
+    let wait = reader.wait_for_apply(1, async || {
+        // Start replay after the missed read and hold the fallback poll past the deadline.
+        missed.notify_one();
+        pending().await
+    });
+    let replay = async {
+        missed.notified().await;
+        RaftStore::open(&raft_path)
+            .await?
+            .recover_committed_nephos(&nephos_path, apply_changeset)
+            .await
+    };
+    let (state, ()) = timeout(Duration::from_secs(5), async {
+        tokio::try_join!(wait, replay)
+    })
+    .await??;
+    assert_eq!((state.commit_index, state.nephos_applied_index), (1, 1));
+    Ok(())
+}
 
 async fn apply_changeset(
     transaction: &mut super::NephosApplyTransaction<'_>,
@@ -99,6 +224,44 @@ impl NephosProposalRuntime for TestRuntime<'_> {
     ) -> Result<(), StoreError> {
         transaction.apply_changeset(payload).await
     }
+}
+
+#[tokio::test]
+async fn proposal_reports_missing_nephos_as_database_error()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir_in(".")?;
+    let raft_path = dir.path().join("raft.db");
+    let nephos_path = dir.path().join("nephos.db");
+    create_databases(&raft_path, &nephos_path)
+        .await?
+        .close()
+        .await?;
+    let mut raft = RaftStore::open(&raft_path).await?;
+    assert!(raft.save_vote(3, None).await?);
+    let missing = dir.path().join("missing.db");
+    let error = raft
+        .propose_nephos(
+            &missing,
+            NephosProposal {
+                leader_term: 3,
+                base_applied_index: 0,
+                changeset: b"",
+                request_id: "",
+                now_ms: 0,
+            },
+            &TestRuntime {
+                raft_path: &raft_path,
+                match_indexes: &[1, 0],
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        NephosProposalError::Store(StoreError::Database(_))
+    ));
+    assert!(!missing.exists());
+    Ok(())
 }
 
 #[tokio::test]

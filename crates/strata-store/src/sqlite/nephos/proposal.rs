@@ -1,9 +1,9 @@
 //! Admit Nephos proposals at their exact base and verify the durable commit before applying.
 use super::{
-    NephosApplyTransaction, RaftEntryOwner, RaftLogEntry, RaftStore, nephos_applied_index,
+    NephosApplyTransaction, RaftEntryOwner, RaftLogEntry, RaftStore, read_nephos_applied_index,
 };
 use crate::StoreError;
-use sqlx::{ConnectOptions, Connection, sqlite::SqliteConnectOptions};
+use sqlx::Connection;
 use std::{future::Future, path::Path};
 
 // Metadata travels with the entry so a retry can find the result after a restart
@@ -141,12 +141,14 @@ impl RaftStore {
             });
         }
 
-        let mut nephos = SqliteConnectOptions::new()
-            .filename(nephos_path)
-            .read_only(true)
-            .connect()
-            .await?;
-        let applied = nephos_applied_index(&mut nephos).await?;
+        let applied =
+            read_nephos_applied_index(nephos_path)
+                .await
+                .map_err(|error| match error {
+                    // Proposal admission has historically reported this as a database error.
+                    StoreError::Open { source, .. } => StoreError::Database(source),
+                    error => error,
+                })?;
         let pending: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM raft_log WHERE owner = 'nephos' AND log_index > ?)",
         )

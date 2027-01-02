@@ -9,12 +9,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         file.service
             .retain(|service| matches!(service.name(), "NodeAdminService" | "StoreService"));
         for service in &mut file.service {
-            let method = if service.name() == "NodeAdminService" {
-                "GetNodeStatus"
-            } else {
-                "Propose"
+            let methods: &[&str] = match service.name() {
+                "NodeAdminService" => &["GetNodeStatus"],
+                _ => &["Propose", "GetState", "WaitApplied"],
             };
-            service.method.retain(|entry| entry.name() == method);
+            service
+                .method
+                .retain(|entry| methods.contains(&entry.name()));
         }
     }
     tonic_prost_build::configure()
