@@ -11,6 +11,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "NodeAdminService" => &["GetNodeStatus"],
                 "StoreService" => &["Propose", "GetState", "WaitApplied"],
                 "BootstrapService" => &["Init"],
+                "ClusterService" => &["CreateJoinToken"],
                 _ => return false,
             };
             service

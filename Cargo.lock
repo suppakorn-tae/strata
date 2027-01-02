@@ -1512,6 +1512,7 @@ version = "0.1.0"
 dependencies = [
  "fallible-streaming-iterator",
  "rusqlite",
+ "serde_json",
  "sqlx",
  "strata-contracts",
  "tempfile",
@@ -1524,10 +1525,12 @@ name = "stratad"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "getrandom",
  "hyper-util",
  "prost",
  "prost-types",
  "serde",
+ "sha2",
  "strata-contracts",
  "strata-store",
  "tempfile",
