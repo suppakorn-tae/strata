@@ -1,12 +1,49 @@
 //! Verify proposal apply, rollback, and replay against a file-backed Nephos copy.
 use crate::{
     NephosProposal, NephosProposalError, NephosProposalRuntime, RaftEntryOwner, RaftLogEntry,
-    RaftStore, StoreError,
+    RaftStore, RaftStoreState, StoreError,
 };
 use sqlx::{ConnectOptions, Connection, sqlite::SqliteConnectOptions};
 use std::{path::Path, process::Command};
 
 use super::fixtures::{create_databases, insert_changeset};
+
+#[tokio::test]
+async fn store_state_reports_persisted_snapshot_positions() -> Result<(), Box<dyn std::error::Error>>
+{
+    let dir = tempfile::tempdir_in(".")?;
+    let raft_path = dir.path().join("raft.db");
+    let nephos_path = dir.path().join("nephos.db");
+    let mut nephos = create_databases(&raft_path, &nephos_path).await?;
+    let mut raft = RaftStore::open(&raft_path).await?;
+    sqlx::raw_sql(
+        "UPDATE raft_vote SET term = 5, commit_index = 12, commit_term = 4 WHERE id = 1;
+         UPDATE sm_applied SET last_index = 11, last_term = 4, membership_index = 7 WHERE id = 1;
+         UPDATE raft_purged SET last_index = 7, last_term = 3 WHERE id = 1;
+         INSERT INTO raft_snapshot (owner, last_index, last_term, path, size_bytes, sha256, taken_at)
+         VALUES ('strata', 9, 4, 'strata-snapshot.db', 0, printf('%064d', 0), 0),
+                ('nephos', 8, 3, 'nephos-snapshot.db', 0, printf('%064d', 0), 0);",
+    )
+    .execute(&mut raft.0)
+    .await?;
+    sqlx::query("UPDATE store_applied SET raft_index = 10, raft_term = 4 WHERE id = 1")
+        .execute(&mut nephos)
+        .await?;
+
+    assert_eq!(
+        raft.state_reader(&nephos_path).read().await?,
+        RaftStoreState {
+            commit_index: 12,
+            nephos_applied_index: 10,
+            strata_applied_index: 11,
+            nephos_snapshot_index: 8,
+            strata_snapshot_index: 9,
+            purged_index: 7,
+            term: 5,
+        }
+    );
+    Ok(())
+}
 
 async fn apply_changeset(
     transaction: &mut super::NephosApplyTransaction<'_>,

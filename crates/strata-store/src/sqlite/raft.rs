@@ -1,12 +1,72 @@
-//! Check vote eligibility and persist votes, log entries, and commit positions in raft.db.
+//! Persist Raft votes and log entries and read local replication progress.
+use super::nephos::read_nephos_applied_index;
 use crate::StoreError;
 use sqlx::{
     ConnectOptions, Connection, Row, SqliteConnection,
     sqlite::{SqliteConnectOptions, SqliteSynchronous},
 };
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-pub struct RaftStore(pub(super) SqliteConnection);
+pub struct RaftStore(pub(super) SqliteConnection, PathBuf);
+
+pub struct RaftStateReader {
+    raft_path: PathBuf,
+    nephos_path: PathBuf,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct RaftStoreState {
+    pub commit_index: u64,
+    pub nephos_applied_index: u64,
+    pub strata_applied_index: u64,
+    pub nephos_snapshot_index: u64,
+    pub strata_snapshot_index: u64,
+    pub purged_index: u64,
+    pub term: u64,
+}
+
+impl RaftStateReader {
+    /// Read the durable local positions. This does not establish leadership.
+    pub async fn read(&self) -> Result<RaftStoreState, StoreError> {
+        // Read Nephos first: apply can only advance after the Raft commit is durable.
+        let nephos_applied_index = read_nephos_applied_index(&self.nephos_path).await?;
+        let mut raft = SqliteConnectOptions::new()
+            .filename(&self.raft_path)
+            .read_only(true)
+            .connect()
+            .await
+            .map_err(|source| StoreError::Open {
+                database: "raft",
+                path: self.raft_path.clone(),
+                source: Box::new(source),
+            })?;
+        // Use one SQLite read snapshot for the Raft metadata, even during compaction.
+        let row = sqlx::query(
+            "SELECT vote.commit_index, vote.term, applied.last_index AS strata_applied_index,
+                    purged.last_index AS purged_index,
+                    coalesce(nephos.last_index, 0) AS nephos_snapshot_index,
+                    coalesce(strata.last_index, 0) AS strata_snapshot_index
+             FROM raft_vote AS vote
+             CROSS JOIN sm_applied AS applied
+             CROSS JOIN raft_purged AS purged
+             LEFT JOIN raft_snapshot AS nephos ON nephos.owner = 'nephos'
+             LEFT JOIN raft_snapshot AS strata ON strata.owner = 'strata'
+             WHERE vote.id = 1 AND applied.id = 1 AND purged.id = 1",
+        )
+        .fetch_one(&mut raft)
+        .await?;
+        Ok(RaftStoreState {
+            commit_index: row.try_get("commit_index")?,
+            nephos_applied_index: u64::try_from(nephos_applied_index)
+                .map_err(sqlx::Error::decode)?,
+            strata_applied_index: row.try_get("strata_applied_index")?,
+            nephos_snapshot_index: row.try_get("nephos_snapshot_index")?,
+            strata_snapshot_index: row.try_get("strata_snapshot_index")?,
+            purged_index: row.try_get("purged_index")?,
+            term: row.try_get("term")?,
+        })
+    }
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct RaftVote {
@@ -50,7 +110,7 @@ impl RaftStore {
             .synchronous(SqliteSynchronous::Extra)
             .connect()
             .await
-            .map(Self)
+            .map(|connection| Self(connection, path.to_owned()))
             .map_err(|source| StoreError::Open {
                 database: "raft",
                 path: path.to_owned(),
@@ -60,6 +120,14 @@ impl RaftStore {
 
     pub async fn close(self) -> Result<(), StoreError> {
         Ok(self.0.close().await?)
+    }
+
+    /// Read state independently of the connection used to append and apply proposals.
+    pub fn state_reader(&self, nephos_path: &Path) -> RaftStateReader {
+        RaftStateReader {
+            raft_path: self.1.clone(),
+            nephos_path: nephos_path.to_owned(),
+        }
     }
 
     /// Persist a batch in log index order. Matching terms retain the existing

@@ -2,7 +2,7 @@
 use super::raft::{RaftEntryOwner, RaftLogEntry, RaftStore, sqlite_log_index};
 use crate::StoreError;
 use rusqlite::{Connection, OpenFlags};
-use sqlx::SqliteConnection;
+use sqlx::{ConnectOptions, sqlite::SqliteConnectOptions};
 use std::{io, path::Path};
 
 mod changeset;
@@ -166,10 +166,20 @@ async fn open_nephos(path: &Path) -> Result<Connection, StoreError> {
     .map_err(database_error)?
 }
 
-async fn nephos_applied_index(connection: &mut SqliteConnection) -> Result<i64, StoreError> {
+pub(super) async fn read_nephos_applied_index(path: &Path) -> Result<i64, StoreError> {
+    let mut connection = SqliteConnectOptions::new()
+        .filename(path)
+        .read_only(true)
+        .connect()
+        .await
+        .map_err(|source| StoreError::Open {
+            database: "nephos",
+            path: path.to_owned(),
+            source: Box::new(source),
+        })?;
     Ok(
         sqlx::query_scalar("SELECT raft_index FROM store_applied WHERE id = 1")
-            .fetch_one(connection)
+            .fetch_one(&mut connection)
             .await?,
     )
 }

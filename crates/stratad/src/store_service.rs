@@ -1,4 +1,4 @@
-//! Serve Nephos proposals through an injected Raft runtime on the local socket.
+//! Serve Nephos proposals and local Raft progress on the Unix socket.
 
 use std::{
     path::{Path, PathBuf},
@@ -6,20 +6,29 @@ use std::{
 };
 
 use strata_store::{
-    NephosProposal, NephosProposalError, NephosProposalRuntime, RaftStore, StoreError,
+    NephosProposal, NephosProposalError, NephosProposalRuntime, RaftStateReader, RaftStore,
+    StoreError,
 };
-use tokio::{sync::Mutex, time::timeout};
+use tokio::{
+    sync::Mutex,
+    time::{sleep, timeout},
+};
 use tonic::{Request, Response, Status};
 
 use crate::{
     Clock,
-    wire::{ProposeRequest, ProposeResponse, store_service_server::StoreService},
+    wire::{
+        GetStateRequest, ProposeRequest, ProposeResponse, StoreState, WaitAppliedRequest,
+        store_service_server::StoreService,
+    },
 };
 
 const PROPOSE_TIMEOUT: Duration = Duration::from_secs(5);
+const APPLIED_POLL_INTERVAL: Duration = Duration::from_millis(20);
 
 #[derive(Default)]
 pub struct LocalStoreService {
+    reader: Option<RaftStateReader>,
     writer: Mutex<Option<Box<dyn ProposalWriter>>>,
 }
 
@@ -44,6 +53,7 @@ impl LocalStoreService {
         clock: impl Clock + Send + 'static,
     ) -> Self {
         Self {
+            reader: Some(raft.state_reader(&nephos_path)),
             writer: Mutex::new(Some(Box::new(LocalWriter {
                 raft,
                 nephos_path,
@@ -51,6 +61,26 @@ impl LocalStoreService {
                 clock,
             }))),
         }
+    }
+
+    async fn read_state(&self) -> Result<StoreState, Status> {
+        let reader = self
+            .reader
+            .as_ref()
+            .ok_or_else(|| Status::unavailable("local Nephos store is unavailable"))?;
+        let state = reader.read().await.map_err(|error| {
+            eprintln!("stratad: read local store state: {error}");
+            Status::internal("local store state read failed")
+        })?;
+        Ok(StoreState {
+            commit_index: state.commit_index,
+            nephos_applied_index: state.nephos_applied_index,
+            strata_applied_index: state.strata_applied_index,
+            nephos_snapshot_index: state.nephos_snapshot_index,
+            strata_snapshot_index: state.strata_snapshot_index,
+            purged_index: state.purged_index,
+            term: state.term,
+        })
     }
 }
 
@@ -90,6 +120,38 @@ impl StoreService for LocalStoreService {
                 Err(Status::internal("local Nephos proposal operation failed"))
             }
         }
+    }
+
+    async fn get_state(&self, _: Request<GetStateRequest>) -> Result<Response<StoreState>, Status> {
+        self.read_state().await.map(Response::new)
+    }
+
+    async fn wait_applied(
+        &self,
+        request: Request<WaitAppliedRequest>,
+    ) -> Result<Response<StoreState>, Status> {
+        let request = request.into_inner();
+        let timed_out = || Status::deadline_exceeded("Nephos applied index did not catch up");
+        let wait = async {
+            loop {
+                let state = self.read_state().await?;
+                if state.nephos_applied_index >= request.min_index {
+                    return Ok(Response::new(state));
+                }
+                // A zero budget allows one state check without waiting for progress.
+                if request.timeout_ms == 0 {
+                    return Err(timed_out());
+                }
+                // Replay and snapshot publication may use separate connections.
+                sleep(APPLIED_POLL_INTERVAL).await;
+            }
+        };
+        if request.timeout_ms == 0 {
+            return wait.await;
+        }
+        timeout(Duration::from_millis(u64::from(request.timeout_ms)), wait)
+            .await
+            .map_err(|_| timed_out())?
     }
 }
 

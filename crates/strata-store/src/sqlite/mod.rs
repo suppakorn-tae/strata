@@ -22,7 +22,9 @@ pub use nephos::create_nephos_fixture;
 pub use nephos::{
     NephosApplyTransaction, NephosProposal, NephosProposalError, NephosProposalRuntime,
 };
-pub use raft::{RaftEntryOwner, RaftLogEntry, RaftStore, RaftVote};
+pub use raft::{
+    RaftEntryOwner, RaftLogEntry, RaftStateReader, RaftStore, RaftStoreState, RaftVote,
+};
 use sqlx::SqliteConnection;
 pub use storage::PoolSample;
 
