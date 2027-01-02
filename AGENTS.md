@@ -47,6 +47,13 @@ For review requests, skip task selection and implementation setup. Start with th
 
 If the environment provides GitHub tools instead of gh, read the same issue list through those tools. Match the task ID in brackets. Check open assignments, the blocked label and completed prerequisites across both repositories. Use the local issue brief for context. Do not infer that missing issues are complete.
 
+## Before creating GitHub issues
+
+1. Read the target repository's AGENTS.md, roadmap and relevant task brief. Search open and closed issues for duplicates and inspect a neighboring issue in the same package. Update existing issues in place.
+2. For MVP 1 work, follow nephos-platform/tools/mvp1/README.md. Use the canonical plan to determine the task ID, dependencies and milestone. Never guess the next ID. If a task is missing, prepare the plan change first. Verify both repositories' main branches recognize the task in tools/mvp1/index.json before publishing its hidden marker. Unknown or duplicate markers break the shared picker.
+3. Preview the complete issue before publishing. Use the generated `[TASK-ID] Title`, exact `<!-- nx-mvp1:TASK-ID -->` marker, brief, prerequisite links, ownership, pass criteria and evidence checklist. Apply the version milestone and appropriate existing area, type and live-evidence labels. Never create a bare placeholder to fill in later.
+4. After publication, read back the issue and verify its metadata, membership in Nephos × Strata · MVP 1, status and availability. Follow the Project sync instructions for missing fields. If access or registration blocks a step, report exactly what remains unverified.
+
 ## Claim and release
 
 The solo agent or team orchestrator runs these commands from either checkout. Substitute the task ID, worker, actual model, effort and branch. Use `unknown` for unavailable model or effort information. Serialize claims under a shared login. Workers must not claim again.
