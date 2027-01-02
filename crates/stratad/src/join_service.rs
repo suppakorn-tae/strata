@@ -1,17 +1,12 @@
 //! Authenticate one-time join requests and grant compute membership.
 
-use std::{
-    collections::HashSet,
-    net::IpAddr,
-    path::{Path, PathBuf},
-    time::SystemTime,
-};
+use std::{collections::HashSet, net::IpAddr, path::PathBuf, time::SystemTime};
 
 use prost_types::Timestamp;
 use sha2::{Digest, Sha256};
 use strata_store::{BootstrapJoin, JoinRedemption, JoinTokenBinding, RaftStore};
 use stratad::{
-    Clock, SystemClock,
+    Clock,
     wire::{
         ClusterConfig, JoinRequest, JoinResponse, Member, NodeFacts,
         join_service_server::JoinService, member::Role,
@@ -36,17 +31,6 @@ pub(crate) struct LocalJoinService<C> {
     pub(crate) raft_path: PathBuf,
     pub(crate) clock: C,
     pub(crate) certificates: Option<JoinCertificateProvider>,
-}
-
-impl LocalJoinService<SystemClock> {
-    pub(crate) fn for_local_node(state_dir: &Path) -> Self {
-        Self {
-            raft_path: state_dir.join("raft.db"),
-            clock: SystemClock,
-            // S03-04 provisions the CA and exposes Join over the cluster transport.
-            certificates: None,
-        }
-    }
 }
 
 #[tonic::async_trait]

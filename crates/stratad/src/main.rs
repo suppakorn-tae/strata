@@ -2,6 +2,8 @@
 
 mod bootstrap_service;
 mod config;
+// Production exposure waits for the leader's VIP transport in S03-04.
+#[cfg(test)]
 mod join_service;
 mod join_token_service;
 mod local_socket;
@@ -20,7 +22,6 @@ use thiserror::Error;
 use crate::{
     bootstrap_service::LocalBootstrapService,
     config::{Config, ConfigSource, FileConfigSource},
-    join_service::LocalJoinService,
     join_token_service::LocalJoinTokenService,
 };
 
@@ -87,7 +88,6 @@ async fn run(
         prepare_local_services(config_path, config_source, proposals).await?;
     let bootstrap = LocalBootstrapService::for_local_node(config.state_dir());
     let join_tokens = LocalJoinTokenService::for_local_node(config.state_dir());
-    let join = LocalJoinService::for_local_node(config.state_dir());
     let socket_path = config.socket_path();
     let socket_error = |source| StartupError::LocalSocket {
         path: socket_path.to_owned(),
@@ -97,7 +97,7 @@ async fn run(
         .await
         .map_err(socket_error)?;
     let result = tokio::select! {
-        result = local_status::serve(listener, node_db, proposals, bootstrap, join_tokens, join) => {
+        result = local_status::serve(listener, node_db, proposals, bootstrap, join_tokens) => {
             result.map_err(StartupError::ServeLocal)
         },
         result = tokio::signal::ctrl_c() => result.map_err(StartupError::WaitForShutdown),

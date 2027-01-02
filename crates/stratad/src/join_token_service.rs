@@ -20,6 +20,7 @@ use tonic::{Request, Response, Status};
 use uuid::Uuid;
 
 const CA_PREFIX_BYTES: usize = 16;
+#[cfg(test)]
 const TOKEN_PAYLOAD_BYTES: usize = 4 + CA_PREFIX_BYTES + 16 + 32;
 const BASE62: &[u8; 62] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 const MAX_TIMESTAMP_SECONDS: i64 = 253_402_300_799;
@@ -205,6 +206,7 @@ fn encode_token(vip: Ipv4Addr, ca_sha256: &[u8; 32], id: Uuid, secret: &[u8; 32]
     token
 }
 
+#[cfg(test)]
 pub(crate) fn decode_token_binding(token: &str) -> Option<(Ipv4Addr, [u8; CA_PREFIX_BYTES])> {
     let digits = token.strip_prefix("njt_")?;
     if digits.len() > 92 {

@@ -8,7 +8,6 @@ use stratad::{
         GetNodeStatusRequest, NodeStatusReport,
         bootstrap_service_server::BootstrapServiceServer,
         cluster_service_server::ClusterServiceServer,
-        join_service_server::JoinServiceServer,
         node_admin_service_server::{NodeAdminService, NodeAdminServiceServer},
         store_service_server::StoreServiceServer,
     },
@@ -21,10 +20,7 @@ use tonic::{
     transport::{Server, server::UdsConnectInfo},
 };
 
-use crate::{
-    bootstrap_service::LocalBootstrapService, join_service::LocalJoinService,
-    join_token_service::LocalJoinTokenService,
-};
+use crate::{bootstrap_service::LocalBootstrapService, join_token_service::LocalJoinTokenService};
 
 struct LocalStatus(Mutex<NodeStore>);
 
@@ -57,7 +53,6 @@ pub(crate) async fn serve(
     proposals: LocalStoreService,
     bootstrap: LocalBootstrapService<SystemClock>,
     join_tokens: LocalJoinTokenService<SystemClock>,
-    join: LocalJoinService<SystemClock>,
 ) -> Result<(), tonic::transport::Error> {
     Server::builder()
         .add_routes(routes(store, proposals, |request| {
@@ -71,9 +66,6 @@ pub(crate) async fn serve(
             join_tokens,
             |request| require_root(request, "local join token issuance requires a root peer"),
         ))
-        .add_service(JoinServiceServer::with_interceptor(join, |request| {
-            require_root(request, "local join redemption requires a root peer")
-        }))
         .serve_with_incoming(UnixListenerStream::new(listener))
         .await
 }
