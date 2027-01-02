@@ -273,3 +273,37 @@ class TargetedClaimTest(unittest.TestCase):
             a.scoped_issues(list(ids), ids)
         self.assertEqual([len(c.kwargs['ids']) for c in call.call_args_list], [100, 100, 1])
         activity.assert_not_called()
+
+
+class LivePickerTests(unittest.TestCase):
+    def test_inventory_and_ready_work(self):
+        rows = [
+            [issue(body='<!-- nx-mvp1:S01-01 -->', state='closed'),
+             issue(number=2, body=None), issue(number=3, body='', pull_request={}),
+             issue(number=4, body='', labels=[dict(name='blocked')]),
+             issue(number=5, body='', review=True), issue(number=6, body='', state='closed')],
+            [issue(number=2, body='task'), issue(number=3, body='<!-- nx-mvp1-gate:LIVE-1 -->'),
+             issue(number=4, body='', issue_dependencies_summary={'blocked_by': 1}),
+             issue(number=5, body='', assignees=[{'login':'agent'}])],
+        ]
+        with patch.object(a.picker, 'api', side_effect=rows):
+            issues = a.picker.github()
+        self.assertEqual(len(issues), 9)
+        self.assertNotIn('GH-strata-3', issues)
+        self.assertEqual(a.picker.choose(issues, 20, all_repos=True),
+                         ['GH-strata-2', 'GH-nephos-platform-2'])
+        states = a.states(issues)
+        self.assertEqual(set(issues), set(states))
+        self.assertEqual(states['GH-nephos-platform-3'][0], 'Automated')
+        self.assertEqual(states['GH-strata-6'][0], 'Done')
+        self.assertEqual(states['GH-strata-5'][1], 'In Review')
+        self.assertEqual(states['GH-nephos-platform-4'][0], 'Blocked')
+        with patch.object(a.picker, 'api', side_effect=rows):
+            self.assertEqual(set(a.picker.github(project=True)), {'S01-01'})
+        self.assertNotIn('GH-strata-2', a.picker.tasks)
+
+    def test_duplicate_or_wrong_repository_still_fails(self):
+        row = issue(body='<!-- nx-mvp1:S01-01 -->')
+        for pages in (([row, row], []), ([], [row])):
+            with patch.object(a.picker, 'api', side_effect=pages), self.assertRaises(SystemExit):
+                a.picker.github()
