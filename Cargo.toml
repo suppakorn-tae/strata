@@ -28,3 +28,4 @@ prost = "=0.14.6"
 prost-types = "=0.14.6"
 sqlx = { version = "=0.9.1", default-features = false, features = ["sqlite", "runtime-tokio"] }
 openraft = "=0.10.2"
+uuid = { version = "=1.30.0", features = ["v7"] }
