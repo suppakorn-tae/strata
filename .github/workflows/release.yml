@@ -82,7 +82,7 @@ jobs:
           cd "$RUNNER_TEMP/staged"
           bash "$GITHUB_WORKSPACE/ci/verify_packages.sh" "$TAG"
           cp verify/target/release/stratad "$GITHUB_WORKSPACE/stratad-linux-$ARCH"
-      - name: Rehearse signed installation on Debian 13 and the systemd runner
+      - name: Boot Debian 13 and verify install, upgrade and reboot under systemd
         env:
           ARCH: ${{ matrix.arch }}
           TAG: ${{ env.BUILD_TAG }}
