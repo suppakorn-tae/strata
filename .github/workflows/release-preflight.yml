@@ -29,7 +29,7 @@ jobs:
           done
       - name: Check public registry entries without sending credentials
         run: |
-          for crate in strata-contracts strata-store stratad; do
+          for crate in strata-contracts stratad-store stratad; do
             code=$(curl --silent --show-error --retry 2 -o /dev/null -w '%{http_code}' "https://index.crates.io/st/ra/$crate")
             case "$code" in
               404) echo "$crate has no public index entry" ;;
