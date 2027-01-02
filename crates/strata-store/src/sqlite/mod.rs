@@ -3,6 +3,7 @@ mod bootstrap;
 mod cluster;
 mod identity;
 mod install_snapshot;
+mod join_token;
 mod nephos;
 mod networking;
 mod node;
@@ -19,6 +20,7 @@ pub use install_snapshot::{
     InstallSnapshotChunk, InstallSnapshotMeta, InstallSnapshotSource, SnapshotPartMeta,
     StagedSnapshot, stage_install_snapshot,
 };
+pub use join_token::{BootstrapJoinToken, JoinTokenBinding, JoinTokenIssue, JoinTokenValidation};
 #[cfg(feature = "test-fixtures")]
 pub use nephos::create_nephos_fixture;
 pub use nephos::{
