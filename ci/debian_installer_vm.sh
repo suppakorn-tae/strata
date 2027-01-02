@@ -3,8 +3,8 @@
 set -euo pipefail
 assets=$1
 case "$ARCH" in
-    amd64) package=qemu-system-x86; console=ttyS0; qemu=(qemu-system-x86_64 -machine q35 -cpu max) ;;
-    arm64) package=qemu-system-arm; console=ttyAMA0; qemu=(qemu-system-aarch64 -machine virt -cpu max) ;;
+    amd64) package="qemu-system-x86"; console=ttyS0; qemu=(qemu-system-x86_64 -machine q35 -cpu max) ;;
+    arm64) package="qemu-system-arm"; console=ttyAMA0; qemu=(qemu-system-aarch64 -machine virt -cpu max) ;;
     *) exit 1 ;;
 esac
 sudo apt-get update -qq
