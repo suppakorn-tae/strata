@@ -1,8 +1,14 @@
 # Publish the exact tested contract from main and notify Nephos.
-name: Contract release
+name: Strata release
 on:
   workflow_dispatch:
     inputs:
+      mode:
+        description: Rehearse without publishing, release contracts only, or release binaries and crates
+        type: choice
+        required: true
+        default: rehearsal
+        options: [rehearsal, contract, application]
       tag:
         description: New stable tag such as v0.1.0
         required: true
@@ -16,12 +22,17 @@ jobs:
   validate:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Require application release provisioning
+        if: inputs.mode == 'application' && vars.APPLICATION_RELEASE_ENABLED != 'true'
+        run: |
+          echo "::error::Application publishing is disabled. Use rehearsal or complete issue 178."
+          exit 1
       - run: |
           latest=$(python3 ci/stable.py "$TAG")
           sudo apt-get update -qq
@@ -35,8 +46,42 @@ jobs:
           else
             ci/check
           fi
-  publish:
+  build:
     needs: validate
+    if: inputs.mode != 'contract'
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Build from the packaged sources
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          python3 ci/stage_release.py "$TAG" "$RUNNER_TEMP/staged"
+          cd "$RUNNER_TEMP/staged"
+          bash "$GITHUB_WORKSPACE/ci/verify_packages.sh" "$TAG"
+          cp verify/target/release/stratad "$GITHUB_WORKSPACE/stratad-linux-$ARCH"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: stratad-linux-${{ matrix.arch }}
+          path: stratad-linux-${{ matrix.arch }}
+          if-no-files-found: error
+  publish:
+    needs: [validate, build]
+    if: >-
+      !cancelled() && needs.validate.result == 'success' &&
+      (inputs.mode == 'contract' ||
+       (inputs.mode == 'application' && needs.build.result == 'success' &&
+        vars.APPLICATION_RELEASE_ENABLED == 'true'))
     environment: release
     permissions:
       contents: write
@@ -48,18 +93,67 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: inputs.mode == 'application'
+        with:
+          pattern: stratad-linux-*
+          merge-multiple: true
+      - name: Prepare release assets
+        env:
+          MODE: ${{ inputs.mode }}
+        run: |
+          mkdir dist
+          git archive --format=tar.gz -o dist/strata-v1.tar.gz HEAD:contracts strata/v1
+          cp contracts/strata.pb dist/
+          if [[ "$MODE" == application ]]; then
+            cp stratad-linux-amd64 stratad-linux-arm64 dist/
+          fi
+          cd dist
+          sha256sum -- * > ../SHA256SUMS
+          mv ../SHA256SUMS .
+          sha256sum --check SHA256SUMS
+      - name: Sign application checksums
+        if: inputs.mode == 'application'
+        env:
+          SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          cd dist
+          openssl pkeyutl -sign -rawin -inkey <(printf '%s' "$SIGNING_KEY") -in SHA256SUMS -out SHA256SUMS.sig
+          openssl pkey -in <(printf '%s' "$SIGNING_KEY") -pubout -out "$RUNNER_TEMP/public.pem"
+          openssl pkeyutl -verify -rawin -pubin -inkey "$RUNNER_TEMP/public.pem" -in SHA256SUMS -sigfile SHA256SUMS.sig
       - id: package
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          git archive --format=tar.gz -o strata-v1.tar.gz HEAD:contracts strata/v1
-          cp contracts/strata.pb .
-          sha256sum strata.pb strata-v1.tar.gz > SHA256SUMS
-          echo "digest=$(cut -d' ' -f1 SHA256SUMS | head -1)" >> "$GITHUB_OUTPUT"
+          echo "digest=$(sha256sum dist/strata.pb | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA"
-          gh release create "$TAG" --verify-tag --generate-notes strata.pb strata-v1.tar.gz SHA256SUMS
+          gh release create "$TAG" --verify-tag --generate-notes --latest=false dist/*
+  crates:
+    needs: publish
+    if: inputs.mode == 'application'
+    environment: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: python3 ci/stage_release.py "$TAG" "$RUNNER_TEMP/staged"
+      - name: Publish dependencies before the daemon
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          cd "$RUNNER_TEMP/staged"
+          for package in strata-contracts strata-store stratad; do
+            cargo publish --locked -p "$package"
+          done
+      - name: Smoke test a registry install
+        run: |
+          cargo install --locked --root "$RUNNER_TEMP/install" --version "=${TAG#v}" stratad
+          test "$("$RUNNER_TEMP/install/bin/stratad" --version)" = "stratad ${TAG#v}"
   notify:
     needs: publish
+    if: "!cancelled() && needs.publish.result == 'success'"
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     environment: contract-dispatch

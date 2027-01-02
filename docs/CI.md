@@ -54,7 +54,7 @@ Breaking v1 changes include removal, renumbering and changes to field types, one
 
 ## Contract delivery
 
-Run Strata's Contract release workflow from main with a new stable vX.Y.Z tag. Validation precedes publication. The publish job tags the tested commit and packages the descriptor, proto archive and SHA256SUMS. If tag creation succeeds but upload fails, verify the tag points to the tested commit and recover the missing release from that exact revision. Never move a published tag. A failed dispatch can be retried with the Nephos Strata candidate workflow using the tag and descriptor digest.
+See [Strata distribution](distribution.md) for rehearsal and application publication. For contracts alone, select contract mode in the Strata release workflow from main with a new stable vX.Y.Z tag. Validation precedes publication. The publish job tags the tested commit and packages the descriptor, proto archive and SHA256SUMS. If tag creation succeeds but upload fails, verify the tag points to the tested commit and recover the missing release from that exact revision. Never move a published tag. A failed dispatch can be retried with the Nephos Strata candidate workflow using the tag and descriptor digest.
 
 Nephos fetches the artifact, checks the digest and compares it with the current pin. A candidate check changes no files on main. Include the green candidate run in the pin PR and use ci/update-pin. Verify the tag, digest and descriptor in review. The first real pin replaces bootstrap. Keep normal PR builds offline from the other repository. Do not ship a Nephos binary with the bootstrap pin.
 
