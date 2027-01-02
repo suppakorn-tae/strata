@@ -1,13 +1,14 @@
 //! Apply and recover committed Nephos proposals on the control node's local copy.
 use super::raft::{RaftEntryOwner, RaftLogEntry, RaftStore, sqlite_log_index};
 use crate::StoreError;
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, ErrorCode, OpenFlags};
 use sqlx::{ConnectOptions, sqlite::SqliteConnectOptions};
 use std::{
     collections::BTreeMap,
     io,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError, Weak},
+    time::Duration,
 };
 use tokio::sync::Notify;
 
@@ -18,6 +19,8 @@ mod proposal;
 #[cfg(feature = "test-fixtures")]
 pub use fixtures::create_nephos_fixture;
 pub use proposal::{NephosProposal, NephosProposalError, NephosProposalRuntime};
+
+const APPLIED_INDEX_QUERY: &str = "SELECT raft_index FROM store_applied WHERE id = 1";
 
 /// The transaction borrowed by the Nephos changeset applier in the SQLite adapter.
 pub struct NephosApplyTransaction<'a> {
@@ -56,11 +59,7 @@ impl NephosApplyTransaction<'_> {
         self.run(|connection| {
             // Serialize the replay check with all changes to this copy.
             connection.execute_batch("BEGIN IMMEDIATE")?;
-            Ok(connection.query_row(
-                "SELECT raft_index FROM store_applied WHERE id = 1",
-                [],
-                |row| row.get(0),
-            )?)
+            Ok(connection.query_row(APPLIED_INDEX_QUERY, [], |row| row.get(0))?)
         })
         .await
     }
@@ -183,11 +182,37 @@ pub(super) async fn read_nephos_applied_index(path: &Path) -> Result<i64, StoreE
             path: path.to_owned(),
             source: Box::new(source),
         })?;
-    Ok(
-        sqlx::query_scalar("SELECT raft_index FROM store_applied WHERE id = 1")
-            .fetch_one(&mut connection)
-            .await?,
-    )
+    Ok(sqlx::query_scalar(APPLIED_INDEX_QUERY)
+        .fetch_one(&mut connection)
+        .await?)
+}
+
+pub(super) async fn try_read_nephos_applied_index(path: &Path) -> Result<Option<i64>, StoreError> {
+    let path = path.to_owned();
+    tokio::task::spawn_blocking(move || {
+        let connection = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(|source| StoreError::Open {
+                database: "nephos",
+                path,
+                source: Box::new(source),
+            })?;
+        // Waiting for a writer's lock would let its commit into the first snapshot.
+        connection.busy_timeout(Duration::ZERO)?;
+        match connection.query_row(APPLIED_INDEX_QUERY, [], |row| row.get(0)) {
+            Ok(applied) => Ok(Some(applied)),
+            Err(rusqlite::Error::SqliteFailure(error, _))
+                if matches!(
+                    error.code,
+                    ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked
+                ) =>
+            {
+                Ok(None)
+            }
+            Err(error) => Err(error.into()),
+        }
+    })
+    .await
+    .map_err(database_error)?
 }
 
 async fn apply_nephos_entry(

@@ -1,5 +1,7 @@
 //! Persist Raft votes and log entries and read local replication progress.
-use super::nephos::{nephos_apply_notifier, read_nephos_applied_index};
+use super::nephos::{
+    nephos_apply_notifier, read_nephos_applied_index, try_read_nephos_applied_index,
+};
 use crate::StoreError;
 use sqlx::{
     ConnectOptions, Connection, Row, SqliteConnection,
@@ -10,6 +12,8 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
+#[cfg(feature = "test-fixtures")]
+use {std::sync::Arc, tokio::sync::Notify};
 
 const STATE_READ_ATTEMPTS: usize = 4;
 const APPLIED_POLL_INTERVAL: Duration = Duration::from_millis(20);
@@ -19,6 +23,8 @@ pub struct RaftStore(pub(super) SqliteConnection, PathBuf);
 pub struct RaftStateReader {
     raft_path: PathBuf,
     nephos_path: PathBuf,
+    #[cfg(feature = "test-fixtures")]
+    applied_snapshot_gate: Option<(Arc<Notify>, Arc<Notify>)>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -38,7 +44,21 @@ impl RaftStateReader {
         Self {
             raft_path: raft_path.to_owned(),
             nephos_path: nephos_path.to_owned(),
+            #[cfg(feature = "test-fixtures")]
+            applied_snapshot_gate: None,
         }
+    }
+
+    /// Let service tests pause the check after the first applied index has been read.
+    #[cfg(feature = "test-fixtures")]
+    #[doc(hidden)]
+    pub fn with_applied_snapshot_gate(
+        mut self,
+        captured: Arc<Notify>,
+        resume: Arc<Notify>,
+    ) -> Self {
+        self.applied_snapshot_gate = Some((captured, resume));
+        self
     }
 
     /// Read the durable local positions. This does not establish leadership.
@@ -46,11 +66,42 @@ impl RaftStateReader {
         self.read_consistent(async || Ok(())).await
     }
 
+    /// Read consistent state only if the first applied snapshot already meets the target.
+    pub async fn read_if_applied(
+        &self,
+        min_index: u64,
+    ) -> Result<Option<RaftStoreState>, StoreError> {
+        // A commit between request receipt and acquiring the first SQLite snapshot can
+        // still be visible. Once captured, this index decides whether the target was met.
+        let Some(applied) = try_read_nephos_applied_index(&self.nephos_path).await? else {
+            return Ok(None);
+        };
+        #[cfg(feature = "test-fixtures")]
+        if let Some((captured, resume)) = &self.applied_snapshot_gate {
+            captured.notify_one();
+            resume.notified().await;
+        }
+        if u64::try_from(applied).map_err(sqlx::Error::decode)? < min_index {
+            return Ok(None);
+        }
+        self.read_consistent_from(applied, async || Ok(()))
+            .await
+            .map(Some)
+    }
+
     pub(super) async fn read_consistent(
         &self,
+        before_raft_read: impl AsyncFnMut() -> Result<(), StoreError>,
+    ) -> Result<RaftStoreState, StoreError> {
+        let applied = read_nephos_applied_index(&self.nephos_path).await?;
+        self.read_consistent_from(applied, before_raft_read).await
+    }
+
+    async fn read_consistent_from(
+        &self,
+        mut applied: i64,
         mut before_raft_read: impl AsyncFnMut() -> Result<(), StoreError>,
     ) -> Result<RaftStoreState, StoreError> {
-        let mut applied = read_nephos_applied_index(&self.nephos_path).await?;
         let mut raft = SqliteConnectOptions::new()
             .filename(&self.raft_path)
             .read_only(true)

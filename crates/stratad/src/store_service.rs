@@ -32,6 +32,8 @@ const WAIT_APPLIED_ZERO_CHECK_TIMEOUT: Duration = Duration::from_millis(100);
 pub struct LocalStoreService {
     reader: Option<RaftStateReader>,
     writer: Mutex<Option<Box<dyn ProposalWriter>>>,
+    #[cfg(test)]
+    zero_check_timeout: Option<Duration>,
 }
 
 impl LocalStoreService {
@@ -83,6 +85,8 @@ impl LocalStoreService {
                 runtime,
                 clock,
             }))),
+            #[cfg(test)]
+            zero_check_timeout: None,
         }
     }
 
@@ -111,16 +115,6 @@ fn state_response(
     }))
 }
 
-fn wait_applied_response(
-    state: Result<RaftStoreState, StoreError>,
-    min_index: u64,
-) -> Result<Response<StoreState>, Status> {
-    let response = state_response(state)?;
-    (response.get_ref().nephos_applied_index >= min_index)
-        .then_some(response)
-        .ok_or_else(applied_deadline_exceeded)
-}
-
 fn applied_deadline_exceeded() -> Status {
     Status::deadline_exceeded("Nephos applied index did not catch up")
 }
@@ -134,7 +128,7 @@ async fn wait_for_applied_state(
 ) -> Result<Response<StoreState>, Status> {
     let final_check = async {
         final_check_at.await;
-        if Instant::now() > deadline {
+        if Instant::now() >= deadline {
             return None;
         }
         // A missed or failed extra check leaves the regular waiter active.
@@ -154,7 +148,7 @@ async fn wait_for_applied_state(
     .map_err(|_| applied_deadline_exceeded())?;
 
     // A read that wins the timer race may have observed a commit after the cutoff.
-    if Instant::now() > deadline {
+    if Instant::now() >= deadline {
         return Err(applied_deadline_exceeded());
     }
     state_response(state)
@@ -210,10 +204,14 @@ impl StoreService for LocalStoreService {
         let reader = self.state_reader()?;
         // A zero budget allows one state check without waiting for progress.
         if request.timeout_ms == 0 {
-            let state = timeout(WAIT_APPLIED_ZERO_CHECK_TIMEOUT, reader.read())
+            let check_timeout = WAIT_APPLIED_ZERO_CHECK_TIMEOUT;
+            #[cfg(test)]
+            let check_timeout = self.zero_check_timeout.unwrap_or(check_timeout);
+            let state = timeout(check_timeout, reader.read_if_applied(request.min_index))
                 .await
                 .map_err(|_| applied_deadline_exceeded())?;
-            return wait_applied_response(state, request.min_index);
+            let state = state.transpose().ok_or_else(applied_deadline_exceeded)?;
+            return state_response(state);
         }
         let budget = Duration::from_millis(u64::from(request.timeout_ms));
         let deadline = Instant::now() + budget;
@@ -278,7 +276,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::future::pending;
+    use std::{future::pending, sync::Arc};
     use strata_store::{RaftEntryOwner, RaftLogEntry, create_nephos_fixture};
     use tokio::{process::Command, sync::Notify};
     use tonic::Code;
@@ -372,6 +370,51 @@ mod tests {
                 wait_for_applied_state(reader, APPLY_INDEX, wait, async {}, deadline).await;
             assert_eq!(result.unwrap_err().code(), Code::DeadlineExceeded);
             Ok::<_, Box<dyn std::error::Error>>(())
+        })
+        .await??;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn wait_applied_zero_budget_rejects_replay_during_check()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = committed_entry().await?;
+        let mut service = LocalStoreService::for_local_node(dir.path()).await?;
+        let captured = Arc::new(Notify::new());
+        let resume = Arc::new(Notify::new());
+        service.reader = Some(
+            service
+                .reader
+                .take()
+                .unwrap()
+                .with_applied_snapshot_gate(captured.clone(), resume.clone()),
+        );
+
+        // Keep the RPC's contention timer beyond the test watchdog so it cannot
+        // produce the expected status while the snapshot is paused for replay.
+        let watchdog = Duration::from_secs(5);
+        let check_timeout = watchdog * 2;
+        service.zero_check_timeout = Some(check_timeout);
+        let started = Instant::now();
+        timeout(watchdog, async {
+            let request = service.wait_applied(Request::new(WaitAppliedRequest {
+                min_index: APPLY_INDEX,
+                timeout_ms: 0,
+            }));
+            tokio::pin!(request);
+            tokio::select! {
+                () = captured.notified() => {},
+                state = &mut request => panic!("applied snapshot was not captured: {state:?}"),
+            }
+            replay_in_child(dir.path()).await?;
+            resume.notify_one();
+            let status = request.await.unwrap_err();
+            assert!(
+                started.elapsed() < check_timeout,
+                "contention timer expired"
+            );
+            assert_eq!(status.code(), Code::DeadlineExceeded);
+            Ok::<_, std::io::Error>(())
         })
         .await??;
         Ok(())
