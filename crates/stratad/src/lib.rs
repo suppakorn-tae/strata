@@ -2,6 +2,7 @@
 
 use std::time::{Duration, SystemTime};
 
+pub mod join_transport;
 pub mod store_service;
 
 #[doc(hidden)]

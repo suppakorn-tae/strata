@@ -3,10 +3,13 @@
 use super::RaftStore;
 use crate::StoreError;
 use sqlx::{
-    ConnectOptions, Connection,
+    ConnectOptions, Connection, SqliteConnection,
     sqlite::{SqliteConnectOptions, SqliteSynchronous},
 };
-use std::path::Path;
+use std::{
+    net::{IpAddr, Ipv4Addr},
+    path::Path,
+};
 
 pub struct BootstrapCluster<'a> {
     pub cluster_id: &'a str,
@@ -25,7 +28,52 @@ pub enum BootstrapOutcome {
     AlreadyInitialized { cluster_id: String },
 }
 
+pub struct BootstrapVoter {
+    pub cluster_id: String,
+    pub cluster_name: String,
+    pub vip_address: Ipv4Addr,
+    pub node_id: String,
+    pub address: IpAddr,
+    pub grpc_port: u16,
+}
+
+pub(super) async fn bootstrap_voter(
+    db: &mut SqliteConnection,
+) -> Result<Option<BootstrapVoter>, StoreError> {
+    // Compute admissions do not change the single bootstrap voter or its quorum.
+    let row: Option<(String, String, String, String, String, u32)> = sqlx::query_as(
+        "SELECT cluster.cluster_id, cluster.name, cluster.vip_address,
+                member.node_id, member.address, member.grpc_port
+           FROM cluster CROSS JOIN raft_vote CROSS JOIN sm_applied CROSS JOIN member
+          WHERE cluster.id = 1 AND cluster.management_mode = 'standalone'
+            AND raft_vote.term = 0 AND raft_vote.voted_for IS NULL
+            AND raft_vote.commit_index = 0 AND sm_applied.last_index = 0
+            AND NOT EXISTS (SELECT 1 FROM raft_log)
+            AND (SELECT count(*) FROM member WHERE role <> 'compute') = 1
+            AND member.role = 'voter' AND member.removed_at IS NULL",
+    )
+    .fetch_optional(db)
+    .await?;
+    row.map(
+        |(cluster_id, cluster_name, vip, node_id, address, grpc_port)| {
+            Ok(BootstrapVoter {
+                cluster_id,
+                cluster_name,
+                vip_address: vip.parse().map_err(sqlx::Error::decode)?,
+                node_id,
+                address: address.parse().map_err(sqlx::Error::decode)?,
+                grpc_port: grpc_port.try_into().map_err(sqlx::Error::decode)?,
+            })
+        },
+    )
+    .transpose()
+}
+
 impl RaftStore {
+    pub async fn bootstrap_voter(&mut self) -> Result<Option<BootstrapVoter>, StoreError> {
+        bootstrap_voter(&mut self.0).await
+    }
+
     /// Seed the standalone cluster before Raft can accept membership changes.
     pub async fn initialize_cluster(
         path: &Path,

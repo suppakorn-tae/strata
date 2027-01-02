@@ -1,5 +1,6 @@
 //! Keep connections and SQL private to the SQLite implementation.
 mod bootstrap;
+mod certificates;
 mod cluster;
 mod identity;
 mod install_snapshot;
@@ -15,7 +16,8 @@ mod tests;
 mod workloads;
 
 use crate::StoreError;
-pub use bootstrap::{BootstrapCluster, BootstrapOutcome};
+pub use bootstrap::{BootstrapCluster, BootstrapOutcome, BootstrapVoter};
+pub use certificates::{BootstrapPeerAccess, CaCertificate, NodeCertificate, PeerCredential};
 pub use install_snapshot::{
     InstallSnapshotChunk, InstallSnapshotMeta, InstallSnapshotSource, SnapshotPartMeta,
     StagedSnapshot, stage_install_snapshot,

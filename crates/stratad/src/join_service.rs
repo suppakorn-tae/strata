@@ -1,12 +1,13 @@
 //! Authenticate one-time join requests and grant compute membership.
 
-use std::{collections::HashSet, net::IpAddr, path::PathBuf, time::SystemTime};
+use std::{collections::HashSet, net::IpAddr, path::PathBuf, sync::Arc, time::SystemTime};
 
 use prost_types::Timestamp;
 use sha2::{Digest, Sha256};
 use strata_store::{BootstrapJoin, JoinRedemption, JoinTokenBinding, RaftStore};
 use stratad::{
     Clock,
+    join_transport::decode_token_binding,
     wire::{
         ClusterConfig, JoinRequest, JoinResponse, Member, NodeFacts,
         join_service_server::JoinService, member::Role,
@@ -15,46 +16,43 @@ use stratad::{
 use tonic::{Request, Response, Status};
 use uuid::Uuid;
 
-use crate::join_token_service::{decode_token_binding, token_hash};
-
-pub(crate) struct JoinCertificate {
-    pub(crate) der: Vec<u8>,
-    pub(crate) serial: String,
-}
-
-pub(crate) struct JoinCertificateProvider {
-    pub(crate) ca_der: Vec<u8>,
-    pub(crate) issue: fn(&str, &[u8]) -> Option<JoinCertificate>,
-}
+use crate::{
+    cluster_pki::{PkiError, SigningCa},
+    join_token_service::token_hash,
+    peer_tls::{PeerAuthenticator, PeerCertificate},
+};
 
 pub(crate) struct LocalJoinService<C> {
     pub(crate) raft_path: PathBuf,
     pub(crate) clock: C,
-    pub(crate) certificates: Option<JoinCertificateProvider>,
+    pub(crate) signer: Arc<SigningCa>,
+    pub(crate) peers: Arc<PeerAuthenticator>,
+    pub(crate) new_node_id: fn() -> Uuid,
 }
 
 #[tonic::async_trait]
 impl<C: Clock + Send + Sync + 'static> JoinService for LocalJoinService<C> {
     async fn join(&self, request: Request<JoinRequest>) -> Result<Response<JoinResponse>, Status> {
+        let now_ms = clock_ms(&self.clock)?;
+        let peer = request
+            .extensions()
+            .get::<PeerCertificate>()
+            .map(|certificate| self.peers.verify(certificate, now_ms))
+            .transpose()?;
         let JoinRequest {
             token,
             csr_der,
             facts,
         } = request.into_inner();
         let (vip_address, ca_prefix) = decode_token_binding(&token).ok_or_else(unauthenticated)?;
-        if self
-            .certificates
-            .as_ref()
-            .is_some_and(|provider| !Sha256::digest(&provider.ca_der).starts_with(&ca_prefix))
-        {
+        if !Sha256::digest(&self.signer.der).starts_with(&ca_prefix) {
             return Err(unauthenticated());
         }
         let facts = facts.ok_or_else(|| Status::invalid_argument("node facts are required"))?;
         let address = facts
             .address
             .parse::<IpAddr>()
-            .map_err(|_| Status::invalid_argument("a management IP is required"))?
-            .to_string();
+            .map_err(|_| Status::invalid_argument("a management IP is required"))?;
         if facts.name.trim().is_empty()
             || facts.name.contains('\0')
             || facts.name.chars().count() > 63
@@ -67,7 +65,7 @@ impl<C: Clock + Send + Sync + 'static> JoinService for LocalJoinService<C> {
             .iter()
             .map(|disk| disk.device.clone())
             .collect::<Vec<_>>();
-        let node_id = Uuid::now_v7().to_string();
+        let node_id = (self.new_node_id)().to_string();
         let mut store = RaftStore::open(&self.raft_path).await.map_err(|error| {
             eprintln!("stratad: open join store: {error}");
             Status::unavailable("local cluster store is unavailable")
@@ -83,8 +81,9 @@ impl<C: Clock + Send + Sync + 'static> JoinService for LocalJoinService<C> {
                         additional_disk_devices: &additional_disk_devices,
                     },
                     node_id: &node_id,
-                    address: &address,
+                    address: &address.to_string(),
                     grpc_port: facts.grpc_port,
+                    peer: peer.as_ref().map(|peer| peer.credential()),
                 },
                 || clock_ms(&self.clock),
                 || {
@@ -94,14 +93,13 @@ impl<C: Clock + Send + Sync + 'static> JoinService for LocalJoinService<C> {
                     }
                     Ok(())
                 },
-                || {
-                    let provider = self
-                        .certificates
-                        .as_ref()
-                        .ok_or_else(|| Status::unavailable("cluster CA is unavailable"))?;
-                    let certificate = (provider.issue)(&node_id, &csr_der)
-                        .ok_or_else(|| Status::unavailable("join certificate issuance failed"))?;
-                    Ok((certificate, &provider.ca_der))
+                |issued_at_ms| {
+                    let (record, certificate) = self
+                        .signer
+                        .sign_csr(&node_id, address, &csr_der, issued_at_ms)
+                        .map_err(join_certificate_error)?;
+                    let reply = (certificate.der().to_vec(), record.serial.clone());
+                    Ok((record, reply))
                 },
             )
             .await
@@ -111,7 +109,7 @@ impl<C: Clock + Send + Sync + 'static> JoinService for LocalJoinService<C> {
             })?;
 
         use strata_store::JoinMemberRole;
-        let (cluster, members, (certificate, ca_der)) = match outcome {
+        let (cluster, members, (cert_der, cert_serial)) = match outcome {
             JoinRedemption::Granted {
                 cluster,
                 members,
@@ -156,9 +154,9 @@ impl<C: Clock + Send + Sync + 'static> JoinService for LocalJoinService<C> {
         Ok(Response::new(JoinResponse {
             node_id,
             cluster_id: cluster.cluster_id.clone(),
-            cert_der: certificate.der,
-            cert_serial: certificate.serial,
-            ca_cert_der: ca_der.to_vec(),
+            cert_der,
+            cert_serial,
+            ca_cert_der: self.signer.der.to_vec(),
             config: Some(ClusterConfig {
                 cluster_id: cluster.cluster_id,
                 name: cluster.name,
@@ -179,7 +177,7 @@ impl<C: Clock + Send + Sync + 'static> JoinService for LocalJoinService<C> {
 }
 
 #[allow(clippy::result_large_err)]
-fn clock_ms(clock: &impl Clock) -> Result<i64, Status> {
+pub(crate) fn clock_ms(clock: &impl Clock) -> Result<i64, Status> {
     clock
         .now()
         .duration_since(SystemTime::UNIX_EPOCH)
@@ -196,7 +194,17 @@ fn timestamp(ms: i64) -> Timestamp {
 }
 
 fn unauthenticated() -> Status {
-    Status::unauthenticated("join token is unknown, used, expired, or foreign")
+    Status::unauthenticated(
+        "join token or peer credential is unknown, used, expired, revoked, or foreign",
+    )
+}
+
+fn join_certificate_error(error: PkiError) -> Status {
+    if matches!(error, PkiError::InvalidCsr) {
+        return Status::invalid_argument("CSR is invalid or has no valid signature");
+    }
+    eprintln!("stratad: sign join certificate: {error}");
+    Status::unavailable("join certificate issuance failed")
 }
 
 #[allow(clippy::result_large_err)]

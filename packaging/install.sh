@@ -65,6 +65,7 @@ PEM
     if [ ! -d /etc/strata ]; then install -d -m 0755 /etc/strata; fi
     if [ ! -e /etc/strata/strata.toml ] && [ ! -L /etc/strata/strata.toml ]; then
         echo 'state_dir = "/var/lib/strata"' > strata.toml
+        echo 'pki_dir = "/var/lib/strata/pki"' >> strata.toml
         install -m 0644 strata.toml /etc/strata/strata.toml
         log 32 OK "Created /etc/strata/strata.toml"
     else

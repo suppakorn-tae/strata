@@ -5,10 +5,11 @@ mod snapshot;
 mod sqlite;
 
 pub use self::sqlite::{
-    BootstrapCluster, BootstrapJoin, BootstrapJoinToken, BootstrapOutcome, ClusterStore,
-    InstallSnapshotChunk, InstallSnapshotMeta, InstallSnapshotSource, JoinCluster, JoinMember,
-    JoinMemberRole, JoinRedemption, JoinTokenBinding, JoinTokenIssue, JoinTokenValidation,
-    NephosApplyTransaction, NephosProposal, NephosProposalError, NephosProposalRuntime, NodeStore,
+    BootstrapCluster, BootstrapJoin, BootstrapJoinToken, BootstrapOutcome, BootstrapPeerAccess,
+    BootstrapVoter, CaCertificate, ClusterStore, InstallSnapshotChunk, InstallSnapshotMeta,
+    InstallSnapshotSource, JoinCluster, JoinMember, JoinMemberRole, JoinRedemption,
+    JoinTokenBinding, JoinTokenIssue, JoinTokenValidation, NephosApplyTransaction, NephosProposal,
+    NephosProposalError, NephosProposalRuntime, NodeCertificate, NodeStore, PeerCredential,
     PoolSample, RaftEntryOwner, RaftLogEntry, RaftStateReader, RaftStore, RaftStoreState, RaftVote,
     SnapshotPartMeta, StagedSnapshot, stage_install_snapshot,
 };
