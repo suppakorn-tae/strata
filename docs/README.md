@@ -4,6 +4,7 @@
 
 ## Development
 
+- [Strata distribution and release modes](distribution.md)
 - [Operating agents for MVP 1](https://github.com/suppakorn-tae/nephos-platform/blob/main/docs/agent-operations.md)
 - [stratactl command reference and CLI design](design/stratactl.md)
 - [Setup](../README.md#getting-started) and [contributing](../CONTRIBUTING.md)
