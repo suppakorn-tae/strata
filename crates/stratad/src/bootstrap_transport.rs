@@ -147,7 +147,14 @@ async fn is_locally_assigned(address: Ipv4Addr) -> io::Result<bool> {
         .arg(format!("{address}/32"))
         .output()
         .await
-        .map_err(|error| io::Error::new(error.kind(), format!("list local addresses: {error}")))?;
+        .map_err(|error| {
+            let message = if error.kind() == io::ErrorKind::NotFound {
+                format!("cannot verify local assignment of {address}: `ip` from iproute2 is required on PATH")
+            } else {
+                format!("run `ip` to list local addresses: {error}")
+            };
+            io::Error::new(error.kind(), message)
+        })?;
     if !output.status.success() {
         return Err(io::Error::other(format!(
             "list local addresses: {}",

@@ -40,7 +40,7 @@ install_strata() {
         "Linux aarch64") arch=arm64 ;;
         *) echo "Requires Linux x86_64 or aarch64" >&2; exit 1 ;;
     esac
-    for tool in curl openssl sha256sum systemctl ip; do
+    for tool in curl openssl sha256sum systemctl; do
         command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 1; }
     done
     tmp=$(mktemp -d)
