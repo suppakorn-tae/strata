@@ -143,9 +143,11 @@ fn validate(
     if cluster_name.trim().is_empty() {
         return Err(Status::invalid_argument("cluster name is required"));
     }
-    if vip_address.parse::<Ipv4Addr>().is_err() || !(1..=32).contains(&vip_prefix_len) {
+    if !vip_address.parse::<Ipv4Addr>().is_ok_and(is_bootstrap_vip)
+        || !(1..=32).contains(&vip_prefix_len)
+    {
         return Err(Status::invalid_argument(
-            "VIP requires an IPv4 address and a prefix from 1 to 32",
+            "VIP requires a non-loopback, specified IPv4 address and a prefix from 1 to 32",
         ));
     }
     if facts.name.trim().is_empty() || facts.name.contains('\0') || facts.name.chars().count() > 63
@@ -160,6 +162,10 @@ fn validate(
         ));
     }
     Ok(())
+}
+
+pub(crate) fn is_bootstrap_vip(address: Ipv4Addr) -> bool {
+    !address.is_unspecified() && !address.is_loopback()
 }
 
 fn already_initialized(cluster_id: &str) -> Status {
@@ -181,6 +187,32 @@ mod tests {
 
     const CLUSTER_ID: &str = "01890abc-def0-7000-8000-000000000001";
     const VOTER_ID: &str = "01890abc-def0-7000-8000-000000000002";
+
+    #[tokio::test]
+    async fn init_rejects_wildcard_and_loopback_vips() {
+        let dir = tempfile::tempdir().unwrap();
+        let bootstrap =
+            LocalBootstrapService::for_test(dir.path(), FakeClock::new(SystemTime::UNIX_EPOCH));
+        for address in ["", "0.0.0.0", "::", "127.0.0.2", "::1"] {
+            let error = bootstrap
+                .init(Request::new(InitRequest {
+                    cluster_name: "first-cluster".into(),
+                    vip_address: address.into(),
+                    vip_prefix_len: 24,
+                    facts: Some(NodeFacts {
+                        name: "first-voter".into(),
+                        address: "192.0.2.10".into(),
+                        grpc_port: 7444,
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }))
+                .await
+                .unwrap_err();
+            assert_eq!(error.code(), Code::InvalidArgument, "VIP {address:?}");
+        }
+        assert!(!dir.path().join("raft.db").exists());
+    }
 
     #[tokio::test]
     async fn second_init_preserves_cluster_and_first_voter() {

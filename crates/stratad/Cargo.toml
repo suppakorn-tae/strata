@@ -23,7 +23,7 @@ sha2.workspace = true
 strata-store = { path = "../strata-store" }
 tempfile.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["fs", "macros", "net", "rt", "signal", "sync", "time"] }
+tokio = { workspace = true, features = ["fs", "macros", "net", "process", "rt", "signal", "sync", "time"] }
 tokio-stream = { workspace = true, features = ["net"] }
 toml.workspace = true
 tonic = { workspace = true, features = ["tls-ring"] }
@@ -40,7 +40,6 @@ tonic-prost-build.workspace = true
 pem.workspace = true
 hyper-util = { version = "=0.1.22", features = ["tokio"] }
 strata-store = { path = "../strata-store", features = ["test-fixtures"] }
-tokio = { workspace = true, features = ["process"] }
 tower = { version = "=0.5.3", features = ["util"] }
 
 [lints]

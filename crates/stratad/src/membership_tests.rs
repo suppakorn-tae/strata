@@ -5,7 +5,7 @@ use std::{
     os::unix::fs::MetadataExt,
     pin::Pin,
     task::{Context, Poll},
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 use hyper_util::rt::TokioIo;
@@ -14,11 +14,12 @@ use rcgen::{BasicConstraints, CertificateParams, ExtendedKeyUsagePurpose, IsCa, 
 use sha2::{Digest, Sha256};
 use strata_store::RaftStore;
 use stratad::{
-    SystemClock,
+    FakeClock,
     join_transport::{encode_token, pinned_join_endpoint},
     wire::{
         CheckPeerAccessRequest, CheckPeerAccessResponse, ClusterStatus, CreateJoinTokenRequest,
         CreateJoinTokenResponse, InitRequest, JoinRequest, JoinResponse, NodeFacts,
+        bootstrap_service_server::BootstrapService, cluster_service_server::ClusterService,
     },
 };
 use tokio::io::{AsyncRead, AsyncWrite, DuplexStream, ReadBuf};
@@ -49,21 +50,69 @@ use crate::{
 
 const VIP: &str = "192.0.2.20";
 const PORT: u16 = 7444;
+const TOKEN_ID: Uuid = Uuid::from_u128(103);
+const TOKEN_SECRET: [u8; 32] = [17; 32];
 const JOIN_RPC: &str = "/strata.v1.JoinService/Join";
 const PEER_RPC: &str = "/strata.v1.PeerService/CheckPeerAccess";
 
+fn init_request() -> InitRequest {
+    InitRequest {
+        cluster_name: "local-cluster".into(),
+        vip_address: VIP.into(),
+        vip_prefix_len: 24,
+        facts: Some(NodeFacts {
+            name: "first-voter".into(),
+            address: "192.0.2.10".into(),
+            grpc_port: PORT.into(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
 #[tokio::test]
-async fn production_token_rpc_pins_initialized_cluster_ca() {
+async fn production_token_entropy_smoke() {
+    let dir = tempfile::tempdir().unwrap();
+    let state_dir = dir.path();
+    LocalBootstrapService::for_local_node(state_dir)
+        .init(Request::new(init_request()))
+        .await
+        .unwrap();
+    let issuer = LocalJoinTokenService::for_local_node(
+        state_dir,
+        ClusterPki::for_local_node(&state_dir.join("pki")),
+    );
+    let request = Request::new(CreateJoinTokenRequest {
+        node_name: "joining-node".into(),
+        ttl_s: 30,
+        ..Default::default()
+    });
+    let response = issuer
+        .create_join_token(request)
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(response.id.parse::<Uuid>().unwrap().get_version_num(), 7);
+    assert!(response.token.starts_with("njt_"));
+}
+
+#[tokio::test]
+async fn routed_token_rpc_pins_initialized_cluster_ca() {
     let dir = tempfile::tempdir().unwrap();
     let state_dir = dir.path();
     let pki_dir = state_dir.join("pki");
     let pki = ClusterPki::for_local_node(&pki_dir);
-    // The sandbox disallows Unix sockets. Keep the same RPC routes and production
-    // handlers, substituting only the local transport's root credential check.
+    // TLS validates certificate dates against the host clock. Anchor the fixture
+    // there once, then hold application time fixed for token and peer checks.
+    let now = SystemTime::now() - Duration::from_hours(24);
+    let clock = || FakeClock::new(now);
+    // Exercise the local RPC routes in memory with a stub root credential check.
     let local = membership_routes(
         Routes::default(),
-        LocalBootstrapService::for_local_node(state_dir),
-        LocalJoinTokenService::for_local_node(state_dir, pki.clone()),
+        LocalBootstrapService::for_test(state_dir, clock()),
+        LocalJoinTokenService::for_test(state_dir, pki.clone(), clock(), || {
+            Ok((TOKEN_ID, TOKEN_SECRET))
+        }),
         |request, _| Ok(request),
     );
     let admin = connect(
@@ -76,18 +125,7 @@ async fn production_token_rpc_pins_initialized_cluster_ca() {
     let init: ClusterStatus = rpc(
         admin.clone(),
         "/strata.v1.BootstrapService/Init",
-        InitRequest {
-            cluster_name: "local-cluster".into(),
-            vip_address: VIP.into(),
-            vip_prefix_len: 24,
-            facts: Some(NodeFacts {
-                name: "first-voter".into(),
-                address: "192.0.2.10".into(),
-                grpc_port: PORT.into(),
-                ..Default::default()
-            }),
-            ..Default::default()
-        },
+        init_request(),
     )
     .await
     .unwrap();
@@ -127,6 +165,15 @@ async fn production_token_rpc_pins_initialized_cluster_ca() {
         root.validity().not_before.to_datetime().year() + 10,
     );
     assert_eq!(token.ca_sha256, lower_hex(&Sha256::digest(&der)));
+    assert_eq!(
+        token.token,
+        encode_token(
+            VIP.parse().unwrap(),
+            &Sha256::digest(&der).into(),
+            TOKEN_ID,
+            &TOKEN_SECRET
+        )
+    );
 
     for file in ["bootstrap-ca.seal", "bootstrap-voter.key"] {
         assert_eq!(
@@ -134,15 +181,23 @@ async fn production_token_rpc_pins_initialized_cluster_ca() {
             0o600
         );
     }
+    let nonlocal = BootstrapTransport::load(state_dir, &pki, async |_| Ok(false))
+        .await
+        .err()
+        .expect("refuse an unassigned VIP");
+    assert_eq!(
+        nonlocal.downcast_ref::<io::Error>().unwrap().kind(),
+        io::ErrorKind::AddrNotAvailable
+    );
     let server = async || {
-        let transport = BootstrapTransport::load(state_dir, &pki)
-            .await
-            .unwrap()
-            .unwrap();
+        let transport = BootstrapTransport::load(state_dir, &pki, async |address| {
+            Ok(address.to_string() == VIP)
+        })
+        .await
+        .unwrap()
+        .unwrap();
         assert_eq!(transport.address, format!("{VIP}:{PORT}").parse().unwrap());
-        transport
-            .routes(|| SystemClock, || Uuid::from_u128(110))
-            .unwrap()
+        transport.routes(clock, || Uuid::from_u128(110)).unwrap()
     };
 
     let key = fixed_key(61).unwrap();
@@ -240,7 +295,7 @@ async fn production_token_rpc_pins_initialized_cluster_ca() {
     assert_eq!(granted.checked_at.unwrap().term, 0);
     assert!(
         store
-            .revoke_certificate_for_test(&joined.cert_serial, clock_ms(&SystemClock).unwrap())
+            .revoke_certificate_for_test(&joined.cert_serial, clock_ms(&clock()).unwrap())
             .await
             .unwrap()
     );
@@ -293,8 +348,6 @@ async fn connect(server: Router, endpoint: Endpoint) -> Result<Channel, tonic::t
     tokio::spawn(server.serve_with_incoming(incoming));
     let mut client = Some(client);
     endpoint
-        .timeout(Duration::from_secs(2))
-        .connect_timeout(Duration::from_secs(2))
         .connect_with_connector(service_fn(move |_| {
             let stream = client.take().map(TokioIo::new);
             async { stream.ok_or_else(|| io::Error::other("test stream already used")) }

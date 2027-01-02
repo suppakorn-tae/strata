@@ -44,7 +44,7 @@ fn default_socket_path() -> PathBuf {
 }
 
 fn default_pki_dir() -> PathBuf {
-    PathBuf::from("/etc/strata/pki")
+    PathBuf::from("/var/lib/strata/pki")
 }
 
 #[derive(Debug, Error)]

@@ -49,6 +49,23 @@ impl LocalJoinTokenService<SystemClock> {
     }
 }
 
+#[cfg(test)]
+impl LocalJoinTokenService<stratad::FakeClock> {
+    pub(crate) fn for_test(
+        state_dir: &Path,
+        pki: ClusterPki,
+        clock: stratad::FakeClock,
+        new_entropy: fn() -> Result<TokenEntropy, getrandom::Error>,
+    ) -> Self {
+        Self {
+            raft_path: state_dir.join("raft.db"),
+            clock,
+            new_entropy,
+            pki,
+        }
+    }
+}
+
 #[tonic::async_trait]
 impl<C: Clock + Send + Sync + 'static> ClusterService for LocalJoinTokenService<C> {
     async fn create_join_token(
