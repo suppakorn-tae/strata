@@ -182,7 +182,7 @@ jobs:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
         run: |
           cd "$RUNNER_TEMP/staged"
-          for package in strata-contracts strata-store stratad; do
+          for package in strata-contracts stratad-store stratad; do
             cargo publish --locked -p "$package"
           done
       - name: Smoke test a registry install

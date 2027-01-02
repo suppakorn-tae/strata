@@ -27,9 +27,13 @@ class ReleaseTests(unittest.TestCase):
                 crate = dest / "crates" / name
                 data = tomllib.loads((crate / "Cargo.toml").read_text())
                 self.assertNotIn("publish", data["package"])
+                if name == "strata-store":
+                    self.assertEqual(data["package"]["name"], "stratad-store")
                 for group in ("dependencies", "build-dependencies", "dev-dependencies"):
                     for dep, spec in data.get(group, {}).items():
                         if dep in PACKAGES:
+                            if dep == "strata-store":
+                                self.assertEqual(spec["package"], "stratad-store")
                             self.assertEqual(spec["version"], f"={VERSION}")
             for path in ("contracts/strata.pb", "database/strata-node.sql",
                          "database/strata-cluster.sql",
