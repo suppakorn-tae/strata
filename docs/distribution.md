@@ -32,8 +32,10 @@ sha256sum --check SHA256SUMS
 The source checkout retains `publish = false`. Staging copies the canonical descriptor, schemas and migration into temporary crate directories and pins local dependencies to the release version. Rehearsal unpacks the archives and restores the original manifests for local sibling resolution. Live publication runs Cargo verification per crate in dependency order, then checks a clean registry installation.
 
 1. `strata-contracts`
-2. `strata-store`
+2. `stratad-store` (the workspace and Rust sources keep the `strata-store` alias)
 3. `stratad`
+
+Scope the token to the three published names above. The existing `strata-store` registry package is outside this release.
 
 If publication stops partway through, preserve the GitHub tag and verify existing registry entries against the tested revision. From a clean checkout of that revision run `python3 ci/stage_release.py "$TAG" "$RUNNER_TEMP/staged"` in a protected environment with those variables set. Run `cargo publish --locked -p PACKAGE` from the staged directory for each missing package in order. Never overwrite a release. Use a new version for corrections. Retry failed Nephos dispatch separately as described in [CI](CI.md).
 
