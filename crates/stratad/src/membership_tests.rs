@@ -4,6 +4,7 @@ use std::{
     io,
     os::unix::fs::MetadataExt,
     pin::Pin,
+    sync::Arc,
     task::{Context, Poll},
     time::{Duration, SystemTime},
 };
@@ -11,11 +12,18 @@ use std::{
 use hyper_util::rt::TokioIo;
 use prost::Message;
 use rcgen::{BasicConstraints, CertificateParams, ExtendedKeyUsagePurpose, IsCa, Issuer};
+use rustls::{
+    CertificateError, ClientConfig, ConfigBuilder, RootCertStore, ServerConfig, WantsVerifier,
+    crypto::CryptoProvider,
+    pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, UnixTime, pem::PemObject},
+    server::WebPkiClientVerifier,
+    time_provider::TimeProvider,
+};
 use sha2::{Digest, Sha256};
 use strata_store::RaftStore;
 use stratad::{
     FakeClock,
-    join_transport::{encode_token, pinned_join_endpoint},
+    join_transport::{decode_token_binding, encode_token},
     wire::{
         CheckPeerAccessRequest, CheckPeerAccessResponse, ClusterStatus, CreateJoinTokenRequest,
         CreateJoinTokenResponse, InitRequest, JoinRequest, JoinResponse, NodeFacts,
@@ -24,13 +32,14 @@ use stratad::{
 };
 use time::macros::datetime;
 use tokio::io::{AsyncRead, AsyncWrite, DuplexStream, ReadBuf};
+use tokio_rustls::{TlsAcceptor, TlsConnector, client, server};
 use tokio_stream::StreamExt;
 use tonic::{
     Code, Request, Status,
     client::Grpc,
     service::Routes,
     transport::{
-        Certificate, Channel, ClientTlsConfig, Endpoint, Identity, Server,
+        Certificate, Channel, Endpoint, Server,
         server::{Connected, Router, TcpConnectInfo},
     },
 };
@@ -48,6 +57,11 @@ use crate::{
     join_token_service::{LocalJoinTokenService, lower_hex},
     local_status::membership_routes,
 };
+
+#[path = "pinned_ca.rs"]
+mod pinned_ca;
+
+use pinned_ca::PinnedCa;
 
 const VIP: &str = "192.0.2.20";
 const PORT: u16 = 7444;
@@ -102,10 +116,7 @@ async fn routed_token_rpc_pins_initialized_cluster_ca() {
     let dir = tempfile::tempdir().unwrap();
     let state_dir = dir.path();
     let pki_dir = state_dir.join("pki");
-    let mut pki = ClusterPki::for_local_node(&pki_dir);
-    pki.use_ca_expiry_for_leaves = true;
-    // The CA and both leaves are valid from 2022 to 2032 so rustls can check
-    // the host clock while the application clock stays fixed for redemption.
+    let pki = ClusterPki::for_local_node(&pki_dir);
     let now = SystemTime::UNIX_EPOCH
         + Duration::from_secs(datetime!(2022-01-01 0:00 UTC).unix_timestamp() as u64);
     let clock = || FakeClock::new(now);
@@ -118,9 +129,11 @@ async fn routed_token_rpc_pins_initialized_cluster_ca() {
         }),
         |request, _| Ok(request),
     );
+    let (admin_client, admin_server) = tokio::io::duplex(16_384);
     let admin = connect(
         Server::builder().add_routes(local),
-        Endpoint::from_static("http://localhost"),
+        admin_client,
+        admin_server,
     )
     .await
     .unwrap();
@@ -200,7 +213,18 @@ async fn routed_token_rpc_pins_initialized_cluster_ca() {
         .unwrap()
         .unwrap();
         assert_eq!(transport.address, format!("{VIP}:{PORT}").parse().unwrap());
-        transport.routes(clock, || Uuid::from_u128(110)).unwrap()
+        let mut tls = None;
+        let routes = transport
+            .routes_with(
+                clock,
+                || Uuid::from_u128(110),
+                |ca, chain, key| {
+                    tls = Some(server_tls(ca, &chain, key));
+                    Ok(Server::builder())
+                },
+            )
+            .unwrap();
+        (routes, tls.unwrap())
     };
 
     let key = fixed_key(61).unwrap();
@@ -228,41 +252,19 @@ async fn routed_token_rpc_pins_initialized_cluster_ca() {
         Uuid::from_u128(99),
         &[1; 32],
     );
-    assert!(
-        connect(
-            server().await,
-            pinned_join_endpoint(&wrong_pin, PORT).unwrap()
-        )
-        .await
-        .is_err()
-    );
+    let (_, acceptor) = server().await;
+    let (client, _) = handshake(acceptor, pinned_client_tls(&wrong_pin)).await;
+    assert_unknown_issuer(client.unwrap_err());
 
-    let foreign = foreign_identity();
-    let endpoint = Endpoint::from_shared(format!("https://{VIP}:{PORT}"))
-        .unwrap()
-        .tls_config(
-            ClientTlsConfig::new()
-                .ca_certificate(Certificate::from_pem(&ca.cert_pem))
-                .identity(foreign),
-        )
-        .unwrap();
-    // TLS authentication can close the connection before gRPC has a stream.
-    if let Ok(channel) = connect(server().await, endpoint).await {
-        let error = rpc::<_, JoinResponse>(channel, JOIN_RPC, join.clone())
-            .await
-            .unwrap_err();
-        assert!(matches!(
-            error.code(),
-            Code::Unavailable | Code::Unauthenticated
-        ));
-    }
-
-    let bootstrap = connect(
-        server().await,
-        pinned_join_endpoint(&token.token, PORT).unwrap(),
+    let (_, acceptor) = server().await;
+    let (_, rejected) = handshake(
+        acceptor,
+        cluster_client_tls(&ca.cert_pem, foreign_identity()),
     )
-    .await
-    .unwrap();
+    .await;
+    assert_unknown_issuer(rejected.unwrap_err());
+
+    let bootstrap = connect_tls(server().await, pinned_client_tls(&token.token)).await;
     assert_eq!(
         rpc::<_, CheckPeerAccessResponse>(
             bootstrap.clone(),
@@ -297,17 +299,11 @@ async fn routed_token_rpc_pins_initialized_cluster_ca() {
     assert_eq!(joined.members.len(), 2);
     assert_eq!(joined.ca_cert_der, der.as_ref());
 
-    let leaf = pem::encode(&pem::Pem::new("CERTIFICATE", joined.cert_der));
-    let identity = Identity::from_pem(leaf, key.serialize_pem());
-    let endpoint = Endpoint::from_shared(format!("https://{VIP}:{PORT}"))
-        .unwrap()
-        .tls_config(
-            ClientTlsConfig::new()
-                .ca_certificate(Certificate::from_pem(&ca.cert_pem))
-                .identity(identity),
-        )
-        .unwrap();
-    let peer = connect(server().await, endpoint).await.unwrap();
+    let identity = (
+        vec![CertificateDer::from(joined.cert_der)],
+        private_key(&key),
+    );
+    let peer = connect_tls(server().await, cluster_client_tls(&ca.cert_pem, identity)).await;
     let check = CheckPeerAccessRequest {
         peer_node_id: joined.node_id,
         peer_cert_serial: joined.cert_serial.clone(),
@@ -330,7 +326,9 @@ async fn routed_token_rpc_pins_initialized_cluster_ca() {
     );
 }
 
-fn foreign_identity() -> Identity {
+type ClientIdentity = (Vec<CertificateDer<'static>>, PrivateKeyDer<'static>);
+
+fn foreign_identity() -> ClientIdentity {
     let ca_key = fixed_key(42).unwrap();
     let mut params = CertificateParams::default();
     params.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
@@ -340,7 +338,131 @@ fn foreign_identity() -> Identity {
     let mut params = CertificateParams::default();
     params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ClientAuth];
     let leaf = params.signed_by(&key, &issuer).unwrap();
-    Identity::from_pem(leaf.pem() + &root.pem(), key.serialize_pem())
+    (
+        vec![leaf.der().clone(), root.der().clone()],
+        private_key(&key),
+    )
+}
+
+fn private_key(key: &rcgen::KeyPair) -> PrivateKeyDer<'static> {
+    PrivatePkcs8KeyDer::from(key.serialize_der()).into()
+}
+
+#[derive(Debug)]
+struct FixedTlsClock;
+
+impl TimeProvider for FixedTlsClock {
+    fn current_time(&self) -> Option<UnixTime> {
+        // Inside the normal two-month leaf window that starts on January 1.
+        Some(UnixTime::since_unix_epoch(Duration::from_secs(
+            datetime!(2022-01-02 0:00 UTC).unix_timestamp() as u64,
+        )))
+    }
+}
+
+fn crypto_provider() -> Arc<CryptoProvider> {
+    #[allow(deprecated)]
+    Arc::new(rustls::crypto::ring::default_provider())
+}
+
+fn roots(pem: impl AsRef<[u8]>) -> RootCertStore {
+    let mut roots = RootCertStore::empty();
+    roots
+        .add(CertificateDer::from_pem_slice(pem.as_ref()).unwrap())
+        .unwrap();
+    roots
+}
+
+fn server_tls(ca: Certificate, chain: &str, key: &str) -> TlsAcceptor {
+    let provider = crypto_provider();
+    let verifier = WebPkiClientVerifier::builder_with_provider(roots(ca).into(), provider.clone())
+        .allow_unauthenticated()
+        .build()
+        .unwrap();
+    let mut config = ServerConfig::builder_with_details(provider, Arc::new(FixedTlsClock))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_client_cert_verifier(verifier)
+        .with_single_cert(
+            CertificateDer::pem_slice_iter(chain.as_bytes())
+                .collect::<Result<_, _>>()
+                .unwrap(),
+            PrivateKeyDer::from_pem_slice(key.as_bytes()).unwrap(),
+        )
+        .unwrap();
+    config.alpn_protocols.push(b"h2".to_vec());
+    TlsAcceptor::from(Arc::new(config))
+}
+
+fn pinned_client_tls(token: &str) -> TlsConnector {
+    let (vip, pin) = decode_token_binding(token).unwrap();
+    assert_eq!(vip.to_string(), VIP);
+    client_tls(
+        client_config()
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(PinnedCa::new(pin)))
+            .with_no_client_auth(),
+    )
+}
+
+fn cluster_client_tls(ca: &str, (certs, key): ClientIdentity) -> TlsConnector {
+    client_tls(
+        client_config()
+            .with_root_certificates(roots(ca))
+            .with_client_auth_cert(certs, key)
+            .unwrap(),
+    )
+}
+
+fn client_config() -> ConfigBuilder<ClientConfig, WantsVerifier> {
+    ClientConfig::builder_with_details(crypto_provider(), Arc::new(FixedTlsClock))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+}
+
+fn client_tls(mut config: ClientConfig) -> TlsConnector {
+    config.alpn_protocols.push(b"h2".to_vec());
+    TlsConnector::from(Arc::new(config))
+}
+
+async fn handshake(
+    acceptor: TlsAcceptor,
+    connector: TlsConnector,
+) -> (
+    io::Result<client::TlsStream<DuplexStream>>,
+    io::Result<server::TlsStream<MemoryTcp>>,
+) {
+    let (client, server) = tokio::io::duplex(16_384);
+    let name = VIP.try_into().unwrap();
+    tokio::join!(
+        connector.connect(name, client),
+        acceptor.accept(MemoryTcp(server))
+    )
+}
+
+fn assert_unknown_issuer(error: io::Error) {
+    assert!(
+        matches!(
+            error
+                .get_ref()
+                .and_then(|source| source.downcast_ref::<rustls::Error>()),
+            Some(rustls::Error::InvalidCertificate(
+                CertificateError::UnknownIssuer
+            ))
+        ),
+        "expected TLS to reject the certificate issuer, got {error:?}"
+    );
+}
+
+async fn connect_tls(
+    (routes, acceptor): (Router, TlsAcceptor),
+    connector: TlsConnector,
+) -> Channel {
+    let (client, server) = handshake(acceptor, connector).await;
+    let client = client.unwrap();
+    assert_eq!(client.get_ref().1.alpn_protocol(), Some(b"h2".as_slice()));
+    // Tonic carries HTTP/2 over the already negotiated TLS streams.
+    connect(routes, client, server.unwrap()).await.unwrap()
 }
 
 async fn rpc<I, O>(channel: Channel, method: &'static str, request: I) -> Result<O, Status>
@@ -363,13 +485,15 @@ where
         .map(tonic::Response::into_inner)
 }
 
-async fn connect(server: Router, endpoint: Endpoint) -> Result<Channel, tonic::transport::Error> {
-    let (client, server_io) = tokio::io::duplex(16_384);
-    let incoming =
-        tokio_stream::once(Ok::<_, io::Error>(MemoryTcp(server_io))).chain(tokio_stream::pending());
-    tokio::spawn(server.serve_with_incoming(incoming));
+async fn connect(
+    router: Router,
+    client: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    server: impl AsyncRead + AsyncWrite + Connected + Unpin + Send + 'static,
+) -> Result<Channel, tonic::transport::Error> {
+    let incoming = tokio_stream::once(Ok::<_, io::Error>(server)).chain(tokio_stream::pending());
+    tokio::spawn(router.serve_with_incoming(incoming));
     let mut client = Some(client);
-    endpoint
+    Endpoint::from_static("http://localhost")
         .connect_with_connector(service_fn(move |_| {
             let stream = client.take().map(TokioIo::new);
             async { stream.ok_or_else(|| io::Error::other("test stream already used")) }
@@ -377,7 +501,8 @@ async fn connect(server: Router, endpoint: Endpoint) -> Result<Channel, tonic::t
         .await
 }
 
-// Tonic's TLS middleware exposes peer certificates for TcpConnectInfo.
+// Tonic exposes the negotiated TLS peer certificates for TcpConnectInfo.
+#[derive(Debug)]
 struct MemoryTcp(DuplexStream);
 
 impl Connected for MemoryTcp {

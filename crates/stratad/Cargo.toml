@@ -37,7 +37,7 @@ strata-contracts = { path = "../strata-contracts" }
 tonic-prost-build.workspace = true
 
 [dev-dependencies]
-pem.workspace = true
+tokio-rustls.workspace = true
 hyper-util = { version = "=0.1.22", features = ["tokio"] }
 strata-store = { path = "../strata-store", features = ["test-fixtures"] }
 tower = { version = "=0.5.3", features = ["util"] }

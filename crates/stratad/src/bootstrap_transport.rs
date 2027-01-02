@@ -24,6 +24,7 @@ use tonic::transport::{
     server::{Connected, Router},
 };
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 use crate::{
     bootstrap_service::is_bootstrap_vip,
@@ -40,7 +41,8 @@ pub(crate) struct BootstrapTransport {
     raft_path: PathBuf,
     signer: Arc<SigningCa>,
     root: Certificate,
-    identity: Identity,
+    cert_chain: String,
+    private_key: Zeroizing<String>,
 }
 
 impl BootstrapTransport {
@@ -80,13 +82,14 @@ impl BootstrapTransport {
 
         let address = SocketAddr::new(voter.vip_address.into(), voter.grpc_port);
         let root = Certificate::from_pem(&ca.cert_pem);
-        let (signer, identity) = pki.server_identity(&mut store, voter, ca).await?;
+        let (signer, cert_chain, private_key) = pki.server_identity(&mut store, voter, ca).await?;
         Ok(Some(Self {
             address,
             raft_path,
             signer: Arc::new(signer),
             root,
-            identity,
+            cert_chain,
+            private_key,
         }))
     }
 
@@ -95,14 +98,25 @@ impl BootstrapTransport {
         clock: impl Fn() -> C,
         new_node_id: fn() -> Uuid,
     ) -> Result<Router, TransportError> {
-        // Enrollment starts without a client certificate. The same TLS endpoint
-        // verifies any certificate offered, and peer RPCs require one.
-        let tls = ServerTlsConfig::new()
-            .identity(self.identity)
-            .client_ca_root(self.root)
-            .client_auth_optional(true)
-            .timeout(Duration::from_secs(10));
-        let mut server = Server::builder().tls_config(tls)?;
+        self.routes_with(clock, new_node_id, |root, cert_chain, private_key| {
+            // Enrollment starts without a client certificate. The same TLS endpoint
+            // verifies any certificate offered, and peer RPCs require one.
+            let tls = ServerTlsConfig::new()
+                .identity(Identity::from_pem(cert_chain, private_key))
+                .client_ca_root(root)
+                .client_auth_optional(true)
+                .timeout(Duration::from_secs(10));
+            Ok(Server::builder().tls_config(tls)?)
+        })
+    }
+
+    pub(crate) fn routes_with<C: Clock + Send + Sync + 'static>(
+        self,
+        clock: impl Fn() -> C,
+        new_node_id: fn() -> Uuid,
+        configure_server: impl FnOnce(Certificate, String, &str) -> Result<Server, TransportError>,
+    ) -> Result<Router, TransportError> {
+        let mut server = configure_server(self.root, self.cert_chain, &self.private_key)?;
         let peers = Arc::new(PeerAuthenticator::new(&self.signer)?);
         Ok(server
             .add_service(JoinServiceServer::with_interceptor(

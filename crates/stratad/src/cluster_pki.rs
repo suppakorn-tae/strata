@@ -14,7 +14,6 @@ use rcgen::{
 use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer, pem::PemObject};
 use strata_store::{BootstrapVoter, CaCertificate, NodeCertificate, RaftStore, StoreError};
 use time::{Date, Month, OffsetDateTime};
-use tonic::transport::Identity;
 use uuid::Uuid;
 use x509_parser::{certification_request::X509CertificationRequest, prelude::FromDer};
 use zeroize::Zeroizing;
@@ -48,8 +47,6 @@ pub(crate) struct ClusterPki {
     sealer: Arc<dyn KeySealer>,
     ca_key: fn() -> Result<KeyPair, rcgen::Error>,
     voter_key: fn() -> Result<KeyPair, rcgen::Error>,
-    #[cfg(test)]
-    pub(crate) use_ca_expiry_for_leaves: bool,
 }
 
 impl ClusterPki {
@@ -59,8 +56,6 @@ impl ClusterPki {
             sealer: Arc::new(LocalSealer::new(key_dir)),
             ca_key: new_key,
             voter_key: new_key,
-            #[cfg(test)]
-            use_ca_expiry_for_leaves: false,
         }
     }
 
@@ -121,13 +116,7 @@ impl ClusterPki {
             not_before_ms: milliseconds(not_before),
             not_after_ms: milliseconds(not_after),
         };
-        let signer = SigningCa::new(
-            &ca,
-            cert.der().clone(),
-            Issuer::new(params, key),
-            #[cfg(test)]
-            self.use_ca_expiry_for_leaves,
-        );
+        let signer = SigningCa::new(&ca, cert.der().clone(), Issuer::new(params, key));
         Ok((ca, signer))
     }
 
@@ -136,7 +125,7 @@ impl ClusterPki {
         store: &mut RaftStore,
         voter: BootstrapVoter,
         ca: CaCertificate,
-    ) -> Result<(SigningCa, Identity), PkiError> {
+    ) -> Result<(SigningCa, String, Zeroizing<String>), PkiError> {
         let record = store
             .bootstrap_node_certificate(&voter.node_id, &node_serial(&voter.node_id)?, &ca.id)
             .await?
@@ -148,7 +137,7 @@ impl ClusterPki {
             let cert = signer.voter_certificate(&voter, &record, &key)?;
             // The token carries the CA pin, so the TLS server must send the root too.
             let chain = cert.pem() + &ca.cert_pem;
-            Ok((signer, Identity::from_pem(chain, key.serialize_pem())))
+            Ok((signer, chain, Zeroizing::new(key.serialize_pem())))
         })
         .await?
     }
@@ -163,13 +152,7 @@ impl ClusterPki {
             .open(ca.cert_pem.as_bytes(), &ca.sealed_key, ca.nonce)?;
         let key = decode_key(&plaintext)?;
         let issuer = Issuer::from_ca_cert_der(&der, key)?;
-        Ok(SigningCa::new(
-            ca,
-            der,
-            issuer,
-            #[cfg(test)]
-            self.use_ca_expiry_for_leaves,
-        ))
+        Ok(SigningCa::new(ca, der, issuer))
     }
 
     fn load_voter_key(&self, create: bool) -> Result<KeyPair, PkiError> {
@@ -193,8 +176,6 @@ pub(crate) struct SigningCa {
     not_before_ms: i64,
     not_after_ms: i64,
     issuer: Issuer<'static, KeyPair>,
-    #[cfg(test)]
-    use_ca_expiry_for_leaves: bool,
 }
 
 impl SigningCa {
@@ -202,7 +183,6 @@ impl SigningCa {
         ca: &CaCertificate,
         der: CertificateDer<'static>,
         issuer: Issuer<'static, KeyPair>,
-        #[cfg(test)] use_ca_expiry_for_leaves: bool,
     ) -> Self {
         Self {
             id: ca.id.clone(),
@@ -210,8 +190,6 @@ impl SigningCa {
             not_before_ms: ca.not_before_ms,
             not_after_ms: ca.not_after_ms,
             issuer,
-            #[cfg(test)]
-            use_ca_expiry_for_leaves,
         }
     }
 
@@ -240,12 +218,6 @@ impl SigningCa {
     fn node_record(&self, node_id: &str, now_ms: i64) -> Result<NodeCertificate, PkiError> {
         let not_before = datetime(now_ms)?;
         let not_after_ms = milliseconds(add_months(not_before, 2)?);
-        #[cfg(test)]
-        let not_after_ms = if self.use_ca_expiry_for_leaves {
-            self.not_after_ms
-        } else {
-            not_after_ms
-        };
         if now_ms < self.not_before_ms || not_after_ms > self.not_after_ms {
             return Err(PkiError::Validity);
         }
@@ -385,7 +357,6 @@ pub(crate) mod fixtures {
             sealer: Arc::new(FixedSealer),
             ca_key: || fixed_key(7),
             voter_key: || fixed_key(8),
-            use_ca_expiry_for_leaves: false,
         }
     }
 
